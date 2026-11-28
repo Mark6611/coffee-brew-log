@@ -15,6 +15,8 @@
 	import { brewAgainDraft } from '$lib/brews/repeat';
 	import { bagHistory, tasteLabel } from '$lib/brews/bagHistory';
 	import BagHistory from '$lib/components/BagHistory.svelte';
+	import BagList from '$lib/components/BagList.svelte';
+	import { bagsInUse } from '$lib/bags/compute';
 	import Sheet from '$lib/components/Sheet.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Chip from '$lib/components/Chip.svelte';
@@ -36,6 +38,7 @@
 	let bagId = $state<string | undefined>(undefined);
 	let allBags = $state<Bag[]>([]);
 	let allBrews = $state<Brew[]>([]);
+	let loaded = $state(false); // "no bags" and "not read yet" are not the same
 	let doseGrams = $state<number | null>(null);
 	let yieldGrams = $state<number | null>(null);
 	let waterGrams = $state<number | null>(null);
@@ -164,6 +167,7 @@
 
 		[allBags, allBrews] = await Promise.all([listBags(), listBrews()]);
 		brewCount = allBrews.length;
+		loaded = true;
 	});
 
 	// ── Dial-in context (espresso + selected bag) ─────────────────────────
@@ -362,6 +366,61 @@
 		return () => seen.disconnect();
 	});
 
+	// ── The pane's two views (unfolded Duo) ────────────────────────────────
+	// With no coffee chosen the pane is the list to choose one from: every bag
+	// in use, the picker's rows in the picker's order, where there is the room
+	// to show them all and no keyboard has to come up. A tap chooses the bag and
+	// the pane turns to its history; "‹ Coffees" brings the list back with that
+	// bag marked, to change it. One column has no pane, and there the picker's
+	// own list is the same list — nothing here exists in one pose only. Quick
+	// mode has no list: its bag came with the link.
+	const paneBags = $derived(bagsInUse(allBags, allBrews));
+	let browsing = $state(false);
+	const paneLists = $derived(!quickMode && (browsing || !selectedBag));
+	// Swapping the view removes the control that asked for it. For someone on
+	// a keyboard the focus must land somewhere sensible, not fall back to the
+	// top of the page — so it follows, but ONLY for a keyboard. A control
+	// focused from script after a tap gets a focus ring in WebKit (seen in
+	// Safari on iOS 26.5: a copper ring round "‹ Coffees" after tapping a bag),
+	// and a finger has no use for the focus. :focus-visible on the control that
+	// was pressed is the engine's own answer to "was that a keyboard?".
+	let paneFocus = false;
+	const keyboardInPane = () => !!paneEl?.querySelector(':focus-visible');
+
+	function pickInPane(bag: Bag) {
+		paneFocus = keyboardInPane();
+		bagId = bag.id;
+		browsing = false; // also when it is the bag already held: bagId is unchanged
+	}
+	function browseBags() {
+		paneFocus = keyboardInPane();
+		browsing = true;
+	}
+	// A bag chosen anywhere — here, in the picker, by a draft — shows its history.
+	$effect(() => {
+		void bagId;
+		browsing = false;
+	});
+	// The two views share the pane's one scroller. A history opens at its top,
+	// not wherever the list was left; the list comes back from its top too,
+	// moved only as far as it takes to have the marked bag in sight. The pane
+	// alone is moved — scrollIntoView would take the page with it.
+	$effect(() => {
+		const lists = paneLists;
+		void bagId;
+		const pane = paneEl;
+		if (!pane) return;
+		const marked = lists ? pane.querySelector<HTMLElement>('[aria-current="true"]') : null;
+		pane.scrollTop = 0;
+		if (marked) {
+			const below = marked.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+			if (below > 0) pane.scrollTop = below + 20; // its padding: the row clear of the edge
+		}
+		if (!paneFocus) return;
+		paneFocus = false;
+		(marked ?? pane.querySelector<HTMLElement>('[data-pane-back]'))?.focus({ preventScroll: true });
+	});
+
 	// Carried-over strip content (quick mode): what repeats from the last shot.
 	const carriedTempC = $derived(
 		lastShot?.method === 'espresso' ? (lastShot.waterTempC ?? null) : null
@@ -520,9 +579,11 @@
 </svelte:head>
 
 <!-- .split: on the unfolded iPhone Duo the form takes the RIGHT half — the one
-     you touch — and the bag's history the left (layout.css swaps them; the form
-     stays first in source order). Everywhere else it is this one column, and the
-     same history opens as a sheet from the History button. -->
+     you touch — and the pane the left (layout.css swaps them; the form stays
+     first in source order): the list of bags until one is chosen, then that
+     bag's history. Everywhere else it is this one column — the picker's own
+     list is that list, and the history opens as a sheet from the History
+     button. -->
 <div class="split">
 	<form onsubmit={handleSubmit} class="split-main mx-auto max-w-2xl pb-20">
 		<!-- Header row -->
@@ -1299,25 +1360,69 @@
 		</div>
 	</form>
 
-	<aside bind:this={paneEl} class="split-aside" aria-label="Bag history">
-		<div class="flex h-9 items-center">
-			<Eyebrow class="min-w-0 truncate"
-				>History{history ? ` · ${method === 'espresso' ? 'espresso' : 'pour-over'}` : ''}</Eyebrow
-			>
-		</div>
-		{#if selectedBag && history}
-			<h2
-				class="mt-4 mb-5 font-display text-[calc(var(--dt-base)*22/17)] leading-[1.15] font-medium tracking-[-0.01em] text-ink"
-			>
-				{selectedBag.name}
-			</h2>
-			<BagHistory {history} on="paper" />
+	<aside bind:this={paneEl} class="split-aside" aria-label={paneLists ? 'Coffees' : 'Bag history'}>
+		{#if paneLists}
+			<div class="flex h-9 items-center">
+				<Eyebrow class="min-w-0 truncate"
+					>Coffees{paneBags.length > 1 ? ' · recent first' : ''}</Eyebrow
+				>
+			</div>
+			{#if paneBags.length > 0}
+				<div class="mt-4">
+					<BagList bags={paneBags} brews={allBrews} currentId={bagId} onpick={pickInPane} />
+				</div>
+			{:else if loaded}
+				<p
+					class="mt-4 font-display text-[calc(var(--dt-base)*15/17)] leading-[1.45] text-muted italic"
+				>
+					No coffees yet. Add your first from the Coffee field and it shows here.
+				</p>
+			{/if}
 		{:else}
-			<p
-				class="mt-4 font-display text-[calc(var(--dt-base)*15/17)] leading-[1.45] text-muted italic"
-			>
-				Pick a coffee and its recent brews, sweet spot and next move show here.
-			</p>
+			<div class="flex h-9 items-center justify-between gap-3">
+				{#if !quickMode}
+					<!-- The way back to the list — a button, not a link: it changes what
+					     the pane shows, and the form keeps its bag. -->
+					<button
+						type="button"
+						data-pane-back
+						onclick={browseBags}
+						class="hit-44 flex h-9 shrink-0 items-center gap-1 rounded-control text-[calc(var(--dt-base)*15/17)] text-copper-dk transition-colors hover:text-copper dark:text-copper dark:hover:text-ink {FOCUS_RING}"
+					>
+						<svg
+							width="14"
+							height="14"
+							viewBox="0 0 16 16"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.8"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<path d="M10 3L4 8l6 5" />
+						</svg>
+						Coffees
+					</button>
+				{/if}
+				<Eyebrow class="min-w-0 truncate"
+					>History{history ? ` · ${method === 'espresso' ? 'espresso' : 'pour-over'}` : ''}</Eyebrow
+				>
+			</div>
+			{#if selectedBag && history}
+				<h2
+					class="mt-4 mb-5 font-display text-[calc(var(--dt-base)*22/17)] leading-[1.15] font-medium tracking-[-0.01em] text-ink"
+				>
+					{selectedBag.name}
+				</h2>
+				<BagHistory {history} on="paper" />
+			{:else if loaded}
+				<p
+					class="mt-4 font-display text-[calc(var(--dt-base)*15/17)] leading-[1.45] text-muted italic"
+				>
+					Pick a coffee and its recent brews, sweet spot and next move show here.
+				</p>
+			{/if}
 		{/if}
 	</aside>
 </div>

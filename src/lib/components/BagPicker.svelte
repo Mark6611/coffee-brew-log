@@ -2,17 +2,9 @@
 	import { onMount } from 'svelte';
 	import type { Bag, Brew } from '$lib/db/types';
 	import { listBags, listBrews } from '$lib/db/repository';
-	import {
-		bagConsumption,
-		bagsByRecentUse,
-		daysSinceRoast,
-		freshnessTone,
-		freshnessLabel
-	} from '$lib/bags/compute';
+	import { bagConsumption, bagsInUse, freshnessLabel } from '$lib/bags/compute';
 	import { rm } from '$lib/motion.svelte';
-	import { resolveOrigins, originLabel } from '$lib/origin/resolve';
-	import ProcessBadge from './ProcessBadge.svelte';
-	import OriginFlags from './OriginFlags.svelte';
+	import BagRow from './BagRow.svelte';
 
 	let {
 		bagId = $bindable<string | undefined>(undefined),
@@ -40,14 +32,20 @@
 
 	const selectedBag = $derived(allBags.find((b) => b.id === bagId));
 
+	// A bag can also arrive from outside — the unfolded Duo's pane picks one
+	// while this list is open. The field is then swapped for the chip, and the
+	// list must not be left open behind it: what it borrowed (the room below
+	// the page, its listeners) would never be handed back. A tap on the pane
+	// does blur the field first, and that blur closes the list (measured in
+	// Safari on iOS 26.5) — but a bag is not always set by a tap, and nothing
+	// promises a blur. Holding a bag is reason enough to close.
+	$effect(() => {
+		if (selectedBag) isOpen = false;
+	});
+
 	// Every bag still in use, the one last brewed from on top: the bag in the
 	// grinder is the likely pick, and it is rarely the newest one added.
-	const activeBags = $derived(
-		bagsByRecentUse(
-			allBags.filter((b) => !b.archived),
-			allBrews
-		)
-	);
+	const activeBags = $derived(bagsInUse(allBags, allBrews));
 
 	const filtered = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -435,9 +433,6 @@
 					>
 						{#each filtered as bag, i (bag.id)}
 							{@const c = bagConsumption(bag, allBrews)}
-							{@const days = daysSinceRoast(bag.roastedAt)}
-							{@const tone = freshnessTone(bag.roastedAt)}
-							{@const oFlags = resolveOrigins(bag.origin)}
 							<button
 								type="button"
 								onmousedown={(e) => {
@@ -453,73 +448,7 @@
 								role="option"
 								aria-selected={highlightedIndex === i}
 							>
-								<div class="flex items-center gap-3">
-									<div
-										class="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-control border border-hairline bg-paper text-muted"
-									>
-										<svg
-											width="14"
-											height="14"
-											viewBox="0 0 18 18"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="1.4"
-											stroke-linejoin="round"
-											stroke-linecap="round"
-										>
-											<path d="M3.2 5L4.7 3h8.6L14.8 5" />
-											<path d="M3.2 5h11.6v9.2c0 1.2-1 2.1-2.1 2.1H5.3c-1.2 0-2.1-1-2.1-2.1V5z" />
-											<rect x="6.7" y="9" width="4.6" height="3.4" rx="0.4" />
-										</svg>
-									</div>
-									<div class="min-w-0 flex-1">
-										<div class="flex items-center justify-between gap-2">
-											<div
-												class="truncate font-display text-[calc(var(--dt-base)*16/17)] leading-[1.2] font-medium text-ink"
-											>
-												{bag.name}
-											</div>
-											{#if days != null}
-												<span
-													class="shrink-0 font-mono text-[calc(var(--dt-base)*12/17)] font-medium"
-													style="color: {tone}">{days}d</span
-												>
-											{/if}
-										</div>
-										<div class="mt-0.5 flex items-center justify-between gap-2">
-											<div
-												class="flex min-w-0 items-center gap-2 text-[calc(var(--dt-base)*12.5/17)] text-muted"
-											>
-												{#if bag.roaster}
-													<span class="truncate">{bag.roaster}</span>
-												{/if}
-												{#if bag.roaster && oFlags.length}
-													<span>·</span>
-												{/if}
-												{#if oFlags.length}
-													<span class="whitespace-nowrap">
-														<OriginFlags origin={bag.origin} />{originLabel(bag.origin)}
-													</span>
-												{/if}
-												{#if (bag.roaster || oFlags.length) && bag.process}
-													<span>·</span>
-												{/if}
-												{#if bag.process}
-													<ProcessBadge process={bag.process} />
-												{/if}
-											</div>
-											{#if bag.weightGrams}
-												<span
-													class="shrink-0 font-mono text-[calc(var(--dt-base)*12/17)] text-muted"
-												>
-													{c.remaining != null
-														? `${Math.max(0, c.remaining).toFixed(0)}g`
-														: `${bag.weightGrams}g`}
-												</span>
-											{/if}
-										</div>
-									</div>
-								</div>
+								<BagRow {bag} remaining={c.remaining} />
 							</button>
 						{/each}
 					</div>

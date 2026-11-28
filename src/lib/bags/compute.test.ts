@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	bagConsumption,
 	bagsByRecentUse,
+	bagsInUse,
 	daysSinceRoast,
 	freshnessTone,
 	freshnessLabel,
@@ -97,6 +98,30 @@ describe('bagsByRecentUse', () => {
 		expect(names(bagsByRecentUse(given, []))).toEqual(['first', 'second']);
 		expect(bagsByRecentUse(given, [])).not.toBe(given);
 		expect(names(given)).toEqual(['first', 'second']);
+	});
+});
+
+describe('bagsInUse', () => {
+	it('leaves archived bags out and keeps the recent-use order', () => {
+		const finished = bag({
+			name: 'finished',
+			archived: true,
+			createdAt: '2026-03-01T08:00:00.000Z'
+		});
+		const open = bag({ name: 'open', createdAt: '2026-03-02T08:00:00.000Z' });
+		const newest = bag({ name: 'newest', createdAt: '2026-04-20T08:00:00.000Z' });
+		const brews = [
+			espresso({ bagId: finished.id, brewedAt: '2026-05-03T08:00:00.000Z' }),
+			espresso({ bagId: open.id, brewedAt: '2026-05-02T08:00:00.000Z' })
+		];
+		expect(bagsInUse([newest, finished, open], brews).map((b) => b.name)).toEqual([
+			'open',
+			'newest'
+		]);
+	});
+
+	it('is an empty list when every bag is archived', () => {
+		expect(bagsInUse([bag({ archived: true })], [])).toEqual([]);
 	});
 });
 

@@ -36,9 +36,8 @@
 - **Unfolded, the brew form splits at the fold — the half you touch on the
   RIGHT.** `.split` (layout.css) is a two-column grid whose columns meet at 50vw
   — the fold, not the middle of the inset area. `.split-main` (the form) is the
-  right half, under the right thumb; `.split-aside` (the bag's history,
-  `BagHistory.svelte`, read-only) is the left. The user's call, as in Buffy:
-  apply it to any future two-pane layout. Source order is unchanged (the form
+  right half, under the right thumb; `.split-aside` (the pane) is the left. The
+  user's call, as in Buffy: apply it to any future two-pane layout. Source order is unchanged (the form
   first, for VoiceOver and the keyboard) — only `grid-area` swaps them. The form
   is therefore the half under the 84pt status column: about 380pt, within a few
   points of its column on the folded outer display. The page scrolls as a
@@ -49,6 +48,19 @@
   history as a sheet (`Sheet.svelte`) from the form's History button, which the
   split hides. Keep the column count even and each pane 12pt clear of the fold;
   a feature must never exist in one pose only.
+- **The pane has two views, and the first is the bag picker's list.** With no
+  coffee chosen it lists every bag in use (`BagList.svelte`) — a tap chooses,
+  with no keyboard — and then shows that bag's history (`BagHistory.svelte`)
+  with "‹ Coffees" back to the list, the bag still held and marked. The list
+  is the picker's own, not a second one: the same row (`BagRow.svelte`) and the
+  same `bagsInUse()` order, so one column is missing nothing — change either
+  through those two, never in one place. `verify:duo` holds both to one
+  expected order. The form owns the bag; the pane only says which view it is
+  on (`browsing`), and the picker closes its own list when a bag arrives from
+  outside, without waiting for a blur. Swapping the view moves the focus with
+  it for a keyboard only (`:focus-visible` on the control pressed): WebKit
+  draws a ring on a control focused from script after a tap. Quick-log mode
+  has no list: its bag came with the link.
 - Safe areas: left and right are handled SEPARATELY — the Duo's status column
   takes **84pt on the right** (+34pt bottom) on both displays, sometimes 82pt at
   the top instead on the outer one. `body` pads every side by its inset; anything

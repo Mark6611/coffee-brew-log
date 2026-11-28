@@ -45,6 +45,16 @@ export function bagsByRecentUse(bags: Bag[], brews: Brew[]): Bag[] {
 		.map((x) => x.bag);
 }
 
+/** The bags to pick from when logging a brew: every one not archived, in
+ *  bagsByRecentUse order. The one definition of that list — the bag picker's
+ *  dropdown and the unfolded Duo's pane both show it, and must not drift. */
+export function bagsInUse(bags: Bag[], brews: Brew[]): Bag[] {
+	return bagsByRecentUse(
+		bags.filter((b) => !b.archived),
+		brews
+	);
+}
+
 export function formatRoastedAt(iso: string | undefined, now: Date = new Date()): string {
 	// Derive the day count from daysSinceRoast (floor) so this label, freshnessLabel,
 	// and freshnessStale all agree — rounding here made the list read "22 days ago"

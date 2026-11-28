@@ -475,6 +475,112 @@ try {
 		);
 	}
 
+	// ── A shelf of bags ─────────────────────────────────────────────────────
+	// Eleven bags in use and one archived, for the two places a bag is chosen
+	// from: the picker's list (every pose) and the unfolded Duo's pane. ORDER is
+	// what both must show — last used first, a bag never brewed from counting as
+	// used when it was added.
+	// name, added (hours ago), last brewed (hours ago), extra
+	const SHELF = [
+		['Worka Sakaro', 960, 2],
+		['La Esperanza', 720, 26],
+		['Gedeb Natural', 600, 216],
+		['El Diamante', 480, 72],
+		['Hayes Valley', 360, null],
+		['Bourbon Barrel Blend', 290, 288],
+		['Kayon Mountain', 240, 50],
+		['Finca Deborah', 190, 144],
+		['Halo Beriti', 120, 119],
+		['Santa Felisa', 40, null],
+		['Chelbesa', 12, null],
+		['Old Decaf', 1000, 1, { archived: true }]
+	];
+	const ORDER = [
+		'Worka Sakaro',
+		'Chelbesa',
+		'La Esperanza',
+		'Santa Felisa',
+		'Kayon Mountain',
+		'El Diamante',
+		'Halo Beriti',
+		'Finca Deborah',
+		'Gedeb Natural',
+		'Bourbon Barrel Blend',
+		'Hayes Valley'
+	];
+	/** Chromium has no on-screen keyboard: a stand-in visualViewport shrinks
+	 *  instead, reporting what Safari on iOS 26.5 was measured to report (see
+	 *  the picker section below). window.__keyboard(h) raises or drops it. */
+	const fakeKeyboard = () => {
+		let k = 0;
+		const t = new EventTarget();
+		for (const [key, get] of Object.entries({
+			offsetTop: () => Math.min(scrollY, k),
+			offsetLeft: () => 0,
+			pageTop: () => scrollY,
+			pageLeft: () => 0,
+			scale: () => 1,
+			width: () => innerWidth,
+			height: () => innerHeight - k
+		}))
+			Object.defineProperty(t, key, { get });
+		Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => t });
+		window.__keyboard = (h) => {
+			k = h;
+			t.dispatchEvent(new Event('resize'));
+		};
+	};
+	const seedShelf = (page) =>
+		page.evaluate(async (SHELF) => {
+			const db = await new Promise((res, rej) => {
+				const req = indexedDB.open('CoffeeBrewLog');
+				req.onsuccess = () => res(req.result);
+				req.onerror = () => rej(req.error);
+			});
+			const iso = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+			const bags = SHELF.map(([name, added, , extra]) => ({
+				id: crypto.randomUUID(),
+				name,
+				roaster: 'Sey Coffee',
+				origin: 'Ethiopia',
+				process: 'washed',
+				weightGrams: 250,
+				roastedAt: iso(added + 48).slice(0, 10),
+				createdAt: iso(added),
+				...extra
+			}));
+			const brews = SHELF.flatMap(([name, , last], i) =>
+				last == null
+					? []
+					: [
+							{
+								id: crypto.randomUUID(),
+								method: 'espresso',
+								coffeeName: name,
+								bagId: bags[i].id,
+								doseGrams: 18,
+								yieldGrams: 36,
+								brewTimeSeconds: 28,
+								grindSetting: '2.5',
+								notes: '',
+								brewedAt: iso(last),
+								createdAt: iso(last),
+								updatedAt: iso(last)
+							}
+						]
+			);
+			await new Promise((res, rej) => {
+				const tx = db.transaction(['bags', 'brews'], 'readwrite');
+				tx.objectStore('bags').clear();
+				tx.objectStore('brews').clear();
+				for (const b of bags) tx.objectStore('bags').put(b);
+				for (const b of brews) tx.objectStore('brews').put(b);
+				tx.oncomplete = () => res();
+				tx.onerror = () => rej(tx.error);
+			});
+			db.close();
+		}, SHELF);
+
 	// ── The bag picker with a shelf of bags ─────────────────────────────────
 	// The list under the coffee field holds every bag in use, the one last
 	// brewed from on top, and scrolls. Under a keyboard it must still end above
@@ -492,34 +598,6 @@ try {
 	{
 		console.log('── bag picker: every bag, recent first, clear of a keyboard');
 		const r1 = (n) => Math.round(n * 10) / 10;
-		// name, added (hours ago), last brewed (hours ago), extra
-		const SHELF = [
-			['Worka Sakaro', 960, 2],
-			['La Esperanza', 720, 26],
-			['Gedeb Natural', 600, 216],
-			['El Diamante', 480, 72],
-			['Hayes Valley', 360, null],
-			['Bourbon Barrel Blend', 290, 288],
-			['Kayon Mountain', 240, 50],
-			['Finca Deborah', 190, 144],
-			['Halo Beriti', 120, 119],
-			['Santa Felisa', 40, null],
-			['Chelbesa', 12, null],
-			['Old Decaf', 1000, 1, { archived: true }]
-		];
-		const ORDER = [
-			'Worka Sakaro',
-			'Chelbesa',
-			'La Esperanza',
-			'Santa Felisa',
-			'Kayon Mountain',
-			'El Diamante',
-			'Halo Beriti',
-			'Finca Deborah',
-			'Gedeb Natural',
-			'Bourbon Barrel Blend',
-			'Hayes Valley'
-		];
 		const PICKER_CASES = [
 			{
 				name: 'iphone',
@@ -545,25 +623,6 @@ try {
 				inset: { top: 0, right: 84, bottom: 34, left: 0 }
 			}
 		];
-		const fakeKeyboard = () => {
-			let k = 0;
-			const t = new EventTarget();
-			for (const [key, get] of Object.entries({
-				offsetTop: () => Math.min(scrollY, k),
-				offsetLeft: () => 0,
-				pageTop: () => scrollY,
-				pageLeft: () => 0,
-				scale: () => 1,
-				width: () => innerWidth,
-				height: () => innerHeight - k
-			}))
-				Object.defineProperty(t, key, { get });
-			Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => t });
-			window.__keyboard = (h) => {
-				k = h;
-				t.dispatchEvent(new Event('resize'));
-			};
-		};
 		const state = () => {
 			const box = document.getElementById('bag-listbox');
 			if (!box) return null;
@@ -610,55 +669,7 @@ try {
 			const page = await ctx.newPage();
 			page.on('pageerror', (e) => fail(`pageerror (${where})`, e.message));
 			await page.goto(base + '/', { waitUntil: 'networkidle' });
-			await page.evaluate(async (SHELF) => {
-				const db = await new Promise((res, rej) => {
-					const req = indexedDB.open('CoffeeBrewLog');
-					req.onsuccess = () => res(req.result);
-					req.onerror = () => rej(req.error);
-				});
-				const iso = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
-				const bags = SHELF.map(([name, added, , extra]) => ({
-					id: crypto.randomUUID(),
-					name,
-					roaster: 'Sey Coffee',
-					origin: 'Ethiopia',
-					process: 'washed',
-					weightGrams: 250,
-					roastedAt: iso(added + 48).slice(0, 10),
-					createdAt: iso(added),
-					...extra
-				}));
-				const brews = SHELF.flatMap(([name, , last], i) =>
-					last == null
-						? []
-						: [
-								{
-									id: crypto.randomUUID(),
-									method: 'espresso',
-									coffeeName: name,
-									bagId: bags[i].id,
-									doseGrams: 18,
-									yieldGrams: 36,
-									brewTimeSeconds: 28,
-									grindSetting: '2.5',
-									notes: '',
-									brewedAt: iso(last),
-									createdAt: iso(last),
-									updatedAt: iso(last)
-								}
-							]
-				);
-				await new Promise((res, rej) => {
-					const tx = db.transaction(['bags', 'brews'], 'readwrite');
-					tx.objectStore('bags').clear();
-					tx.objectStore('brews').clear();
-					for (const b of bags) tx.objectStore('bags').put(b);
-					for (const b of brews) tx.objectStore('brews').put(b);
-					tx.oncomplete = () => res();
-					tx.onerror = () => rej(tx.error);
-				});
-				db.close();
-			}, SHELF);
+			await seedShelf(page);
 			await gotoRendered(page, '/brews/new');
 			await page.locator('input[role="combobox"]').tap();
 			await page.waitForSelector('#bag-listbox', { timeout: 3000 }).catch(() => {});
@@ -789,6 +800,359 @@ try {
 			console.log(
 				`   ${c.name}: ${open.names.length} bags, first ${open.names[0]}; keyboard ${c.keyboard} → ${r1(up.listHeight / up.rowHeight)} rows show, ending ${r1(up.visibleBottom - up.boxBottom)}px above it, field at ${r1(up.fieldTop)}; picked ${picked ?? '—'}`
 			);
+			await ctx.close();
+		}
+		insets = { top: 0, right: 0, bottom: 0, left: 0 };
+	}
+
+	// ── The unfolded Duo's pane: the bags, then the chosen bag's history ─────
+	// With no coffee chosen the pane is the list to choose one from — the same
+	// bags in the same order as the picker's list (both are held to ORDER), so
+	// the one-column poses, which have no pane, are not missing a feature. A tap
+	// chooses with no keyboard and the pane turns to that bag's history;
+	// "‹ Coffees" brings the list back with the bag still held, marked and in
+	// sight; another bag can be taken from the list; clearing the coffee on the
+	// form brings the list back; and a bag picked here while the picker's own
+	// list is open under a keyboard closes that list and hands back the room it
+	// borrowed. Swapping the view takes the focus along for a keyboard and
+	// leaves it alone for a finger: Safari on iOS 26.5 was SEEN to ring
+	// "‹ Coffees" when it was focused from script after a tap, which Chromium
+	// does not show — so what is held here is that a tap moves no focus at all.
+	// Quick mode has no list: its bag came with the link.
+	{
+		console.log('── pane: the bag list, a tap to choose, the way back');
+		const r1 = (n) => Math.round(n * 10) / 10;
+		const PANE_CASES = [
+			// measured, open
+			{ name: 'duo-inner', w: 951, h: 669, keyboard: 320 },
+			// the split's floor: the narrowest the pane ever is
+			{ name: 'duo-split-floor', w: 860, h: 669, keyboard: 320 }
+		];
+		const PANE_INSET = { top: 0, right: 84, bottom: 34, left: 0 };
+		const pane = () => {
+			const aside = document.querySelector('.split-aside');
+			if (!aside || getComputedStyle(aside).display === 'none') return null;
+			const rect = (el) => {
+				const r = el.getBoundingClientRect();
+				return {
+					left: r.left,
+					right: r.right,
+					top: r.top,
+					bottom: r.bottom,
+					x: r.left + r.width / 2,
+					y: r.top + r.height / 2,
+					h: r.height
+				};
+			};
+			const name = (el) => el.querySelector('.font-display')?.textContent.trim();
+			const rows = [...aside.querySelectorAll('li > button')];
+			const marked = aside.querySelector('[aria-current="true"]');
+			const back = aside.querySelector('[data-pane-back]');
+			const active = document.activeElement;
+			return {
+				...rect(aside),
+				label: aside.getAttribute('aria-label'),
+				names: rows.map(name),
+				rows: rows.map(rect),
+				marked: marked ? { name: name(marked), ...rect(marked) } : null,
+				back: back ? { text: back.textContent.trim(), ...rect(back) } : null,
+				title: aside.querySelector('h2')?.textContent.trim() ?? null,
+				says: aside.textContent.replace(/\s+/g, ' ').trim().slice(0, 90),
+				scrollTop: aside.scrollTop,
+				scrolls: aside.scrollHeight > aside.clientHeight + 1,
+				pageY: scrollY,
+				// what the form holds: the picker's chip
+				chip:
+					document
+						.querySelector('button[aria-label="Clear selection"]')
+						?.parentElement.querySelector('.font-display')
+						?.textContent.trim() ?? null,
+				typing: !!active && ['INPUT', 'TEXTAREA'].includes(active.tagName),
+				focusInPane: !!active && aside.contains(active),
+				focusOn: !active
+					? null
+					: active === back
+						? 'back'
+						: active === marked
+							? 'marked'
+							: aside.contains(active)
+								? 'pane'
+								: active.tagName,
+				pickerOpen: !!document.getElementById('bag-listbox'),
+				borrowed:
+					document.documentElement.scrollHeight -
+					(document.body.getBoundingClientRect().bottom + scrollY),
+				past: scrollY - (document.documentElement.scrollHeight - innerHeight)
+			};
+		};
+		const paneTo = (page, top) =>
+			page.evaluate((t) => {
+				document.querySelector('.split-aside').scrollTop = t;
+			}, top);
+		insets = PANE_INSET;
+		for (const c of PANE_CASES) {
+			const where = `pane ${c.name}`;
+			const fold = c.w / 2;
+			const floor = c.h - PANE_INSET.bottom;
+			const ctx = await browser.newContext({
+				viewport: { width: c.w, height: c.h },
+				colorScheme: 'light',
+				serviceWorkers: 'block',
+				hasTouch: true
+			});
+			await ctx.addInitScript(fakeKeyboard);
+			await ctx.addInitScript(markFoldable);
+			const page = await ctx.newPage();
+			page.on('pageerror', (e) => fail(`pageerror (${where})`, e.message));
+			await page.goto(base + '/', { waitUntil: 'networkidle' });
+			await seedShelf(page);
+			await gotoRendered(page, '/brews/new');
+			await page.waitForTimeout(250);
+
+			// the list
+			const list = await page.evaluate(pane);
+			if (!list) {
+				fail(where, 'no pane on the unfolded Duo');
+				await ctx.close();
+				continue;
+			}
+			if (list.names.join('|') !== ORDER.join('|'))
+				fail(
+					where,
+					`the pane lists ${list.names.length} bags [${list.names.join(', ')}], want the picker's ${ORDER.length}, last used first — "${list.says}"`
+				);
+			if (list.names.length === 0) {
+				await ctx.close();
+				continue;
+			}
+			if (list.label !== 'Coffees')
+				fail(where, `the pane is labelled "${list.label}" while it lists the bags`);
+			if (list.marked) fail(where, `${list.marked.name} is marked with no coffee chosen`);
+			if (!list.scrolls) fail(where, `${ORDER.length} bags do not scroll inside the pane`);
+			// each row inside the pane's own gutters: 20 from the left inset, and
+			// 32 from the fold (20 + the 12 that keeps controls out of the curve)
+			const out = list.rows.filter(
+				(r) => r.left < PANE_INSET.left + 20 - 0.5 || r.right > fold - 32 + 0.5
+			);
+			if (out.length)
+				fail(
+					where,
+					`${out.length} rows run ${r1(out[0].left)}–${r1(out[0].right)}, outside the pane's ${PANE_INSET.left + 20}–${fold - 32}`
+				);
+			const low = Math.min(...list.rows.map((r) => r.h));
+			if (low < 44) fail(where, `a bag's row is ${r1(low)}px tall, under the 44pt touch floor`);
+			await page.screenshot({ path: join(OUT, `pane-${c.name}--list.png`) });
+
+			// the far end: in reach above the bottom inset, and the page stays put
+			await paneTo(page, 1e6);
+			await page.waitForTimeout(150);
+			const far = await page.evaluate(pane);
+			const last = far.rows.at(-1);
+			if (last.bottom > floor + 0.5)
+				fail(where, `the last bag ends at ${r1(last.bottom)}, under the bottom inset (${floor})`);
+			if (far.pageY !== 0) fail(where, `scrolling the pane moved the page to ${far.pageY}`);
+
+			// a tap chooses: the form holds the bag, the pane shows its history —
+			// from its top, though the list was left at its far end. (A history
+			// shorter than the pane cannot be anywhere else; this one is made long.)
+			const tall = await page.addStyleTag({
+				content: '.split-aside h2 { margin-bottom: 1400px !important; }'
+			});
+			await page.touchscreen.tap(last.x, Math.min(last.y, floor - 8));
+			await page.waitForTimeout(350);
+			const chosen = await page.evaluate(pane);
+			await tall.evaluate((el) => el.remove());
+			await page.waitForTimeout(100);
+			const LAST = ORDER.at(-1);
+			if (chosen.chip !== LAST)
+				fail(
+					where,
+					`tapping ${LAST} in the pane left the form holding ${chosen.chip ?? 'nothing'}`
+				);
+			if (chosen.title !== LAST || chosen.names.length)
+				fail(where, `after the tap the pane shows "${chosen.says}", want ${LAST}'s history`);
+			if (chosen.label !== 'Bag history')
+				fail(where, `the pane is labelled "${chosen.label}" while it shows a history`);
+			if (chosen.scrollTop !== 0)
+				fail(where, `the history opens ${chosen.scrollTop}px down, where the list was left`);
+			if (chosen.typing)
+				fail(where, 'the tap left a text field focused — a keyboard would come up');
+			if (chosen.focusOn === 'back')
+				fail(where, 'the tap moved the focus to "Coffees" — WebKit draws a ring round it');
+			await page.screenshot({ path: join(OUT, `pane-${c.name}--history.png`) });
+			if (chosen.back?.text !== 'Coffees') {
+				fail(where, 'no "Coffees" control in the pane to go back to the list');
+				await ctx.close();
+				continue;
+			}
+			if (chosen.back.left < PANE_INSET.left + 20 - 0.5 || chosen.back.right > fold - 32 + 0.5)
+				fail(
+					where,
+					`"Coffees" runs ${r1(chosen.back.left)}–${r1(chosen.back.right)}, outside the pane`
+				);
+
+			// back: the list again, the bag still held, marked and in sight
+			await page.touchscreen.tap(chosen.back.x, chosen.back.y);
+			await page.waitForTimeout(350);
+			const again = await page.evaluate(pane);
+			if (again.names.length !== ORDER.length)
+				fail(where, `"Coffees" shows ${again.names.length} bags, want ${ORDER.length}`);
+			if (again.chip !== LAST)
+				fail(
+					where,
+					`"Coffees" left the form holding ${again.chip ?? 'nothing'}, want ${LAST} kept`
+				);
+			if (again.marked?.name !== LAST)
+				fail(where, `back in the list ${again.marked?.name ?? 'nothing'} is marked, want ${LAST}`);
+			else if (again.marked.top < again.top - 0.5 || again.marked.bottom > floor + 0.5)
+				fail(
+					where,
+					`the marked bag is at ${r1(again.marked.top)}–${r1(again.marked.bottom)}, out of sight (pane ${r1(again.top)}–${floor})`
+				);
+			if (again.focusOn === 'marked')
+				fail(where, 'the tap on "Coffees" moved the focus to the marked bag');
+			if (again.names.length === 0) {
+				await ctx.close();
+				continue;
+			}
+			await page.screenshot({ path: join(OUT, `pane-${c.name}--list-marked.png`) });
+
+			// another bag, from the list
+			await paneTo(page, 0);
+			await page.waitForTimeout(120);
+			const top = await page.evaluate(pane);
+			await page.touchscreen.tap(top.rows[0].x, top.rows[0].y);
+			await page.waitForTimeout(350);
+			const changed = await page.evaluate(pane);
+			if (changed.chip !== ORDER[0] || changed.title !== ORDER[0])
+				fail(
+					where,
+					`tapping ${ORDER[0]} in the list: the form holds ${changed.chip ?? 'nothing'}, the pane shows ${changed.title ?? 'no history'}`
+				);
+
+			// cleared on the form: the list again, nothing marked
+			await page.locator('button[aria-label="Clear selection"]').tap();
+			await page.waitForTimeout(450);
+			const cleared = await page.evaluate(pane);
+			if (cleared.names.length !== ORDER.length || cleared.marked)
+				fail(
+					where,
+					`with the coffee cleared the pane shows ${cleared.names.length} bags${cleared.marked ? `, ${cleared.marked.name} still marked` : ''}`
+				);
+
+			// From the keyboard the focus goes with the view: Tab to a bag, Enter,
+			// and it is on "Coffees"; Enter again, and it is on the marked bag —
+			// not dropped at the top of the page with the control that was removed.
+			if (cleared.pickerOpen) {
+				await page.keyboard.press('Escape');
+				await page.waitForTimeout(250);
+			}
+			await page.evaluate(() => {
+				document.querySelectorAll('.split-aside li > button')[1].focus();
+			});
+			await page.keyboard.press('Tab');
+			await page.keyboard.press('Enter');
+			await page.waitForTimeout(350);
+			const keyed = await page.evaluate(pane);
+			if (keyed.chip !== ORDER[2] || keyed.title !== ORDER[2])
+				fail(
+					where,
+					`Enter on ${ORDER[2]}: the form holds ${keyed.chip}, the pane shows ${keyed.title}`
+				);
+			if (keyed.focusOn !== 'back')
+				fail(
+					where,
+					`a bag chosen from the keyboard left the focus on ${keyed.focusOn ?? 'nothing'}, want "Coffees"`
+				);
+			await page.keyboard.press('Enter');
+			await page.waitForTimeout(350);
+			const keyedBack = await page.evaluate(pane);
+			if (keyedBack.marked?.name !== ORDER[2] || keyedBack.focusOn !== 'marked')
+				fail(
+					where,
+					`"Coffees" from the keyboard: ${keyedBack.marked?.name ?? 'nothing'} is marked and the focus is on ${keyedBack.focusOn ?? 'nothing'}, want it on ${ORDER[2]}`
+				);
+
+			// A bag set from the pane while the picker's own list is open under a
+			// keyboard. A tap on the pane blurs the field, and that blur closes
+			// the list (measured in Safari on iOS 26.5) — but a bag can be set
+			// with no blur at all, and then the picker must close because it holds
+			// one. So the blur is swallowed here and the row is click()ed: the
+			// list has to go, and the room it borrowed with it.
+			await page.locator('button[aria-label="Clear selection"]').tap();
+			await page.waitForTimeout(450);
+			if (!(await page.evaluate(pane)).pickerOpen)
+				await page.locator('input[role="combobox"]').tap();
+			await page.waitForSelector('#bag-listbox', { timeout: 3000 }).catch(() => {});
+			await page.evaluate((k) => window.__keyboard(k), c.keyboard);
+			await page.waitForTimeout(900);
+			const under = await page.evaluate(pane);
+			if (!under.pickerOpen) fail(where, 'the picker did not open beside the pane');
+			if (under.borrowed < 1)
+				fail(where, 'the picker borrowed no room under a keyboard — nothing to hand back');
+			await page.evaluate(() => {
+				addEventListener('blur', (e) => e.stopImmediatePropagation(), true);
+				document.querySelectorAll('.split-aside li > button')[1].click();
+			});
+			await page.waitForTimeout(100);
+			const shut = await page.evaluate(pane);
+			if (shut.chip !== ORDER[1])
+				fail(where, `a bag set in the pane beside the open picker: the form holds ${shut.chip}`);
+			await page.evaluate(() => window.__keyboard(0));
+			await page.waitForTimeout(1300);
+			const rest = await page.evaluate(pane);
+			if (rest.borrowed > 1)
+				fail(
+					where,
+					`a bag set from the pane left the picker's list open behind the chip: the page is still ${r1(rest.borrowed)}px longer than its content`
+				);
+			if (rest.past > 1)
+				fail(where, `the page rests ${r1(rest.past)}px past its end after the pick`);
+
+			// quick mode: its bag is fixed — the history, and no list to change it
+			const quickId = await page.evaluate(async (name) => {
+				const db = await new Promise((res) => {
+					const req = indexedDB.open('CoffeeBrewLog');
+					req.onsuccess = () => res(req.result);
+				});
+				const bags = await new Promise((res) => {
+					const req = db.transaction('bags').objectStore('bags').getAll();
+					req.onsuccess = () => res(req.result);
+				});
+				db.close();
+				return bags.find((b) => b.name === name)?.id;
+			}, ORDER[0]);
+			await gotoRendered(page, `/brews/new?quick=1&bagId=${quickId}&method=espresso`);
+			await page.waitForTimeout(250);
+			const quick = await page.evaluate(pane);
+			if (quick?.title !== ORDER[0] || quick.names.length || quick.back)
+				fail(
+					where,
+					`quick mode: the pane shows "${quick?.says}"${quick?.back ? ' with a way back to the list' : ''}, want ${ORDER[0]}'s history alone`
+				);
+
+			console.log(
+				`   ${c.name}: ${list.names.length} bags in the pane ${r1(list.left)}–${r1(list.right)}, rows ${r1(low)}px; picked ${chosen.chip}, back with ${again.marked?.name ?? '—'} marked at ${r1(again.marked?.top ?? 0)}; focus follows the keyboard only; picker closed by a bag from the pane`
+			);
+			await ctx.close();
+		}
+
+		// no bags at all: the pane says so, and offers no empty list
+		{
+			const ctx = await browser.newContext({
+				viewport: { width: 951, height: 669 },
+				colorScheme: 'light',
+				serviceWorkers: 'block'
+			});
+			await ctx.addInitScript(markFoldable);
+			const page = await ctx.newPage();
+			await page.goto(base + '/', { waitUntil: 'networkidle' });
+			await gotoRendered(page, '/brews/new');
+			await page.waitForTimeout(250);
+			const empty = await page.evaluate(pane);
+			if (!empty || empty.names.length || !/No coffees yet/.test(empty.says))
+				fail('pane empty', `with no bags the pane shows "${empty?.says}"`);
+			await page.screenshot({ path: join(OUT, 'pane-empty.png') });
 			await ctx.close();
 		}
 		insets = { top: 0, right: 0, bottom: 0, left: 0 };
