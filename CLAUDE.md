@@ -123,10 +123,11 @@
   returning to it). A new route like either needs an entry there and a test.
 - Reduce Motion: no arrival animation at all (the `$lib/motion` rule).
 - **Haptics are one delegated listener** in the root layout: a light tick for
-  `[role="switch"]` and `[aria-pressed]` controls, native only
+  `[role="switch"]`, `[aria-pressed]` and `[data-haptic]` controls, native only
   (`@capacitor/haptics`). A new toggle, segment or chip gets it by carrying one of
-  those attributes — no per-site haptic calls. Read-only scales are excluded by
-  their `aria-hidden`.
+  those attributes — no per-site haptic calls. `data-haptic` is for a toggle whose
+  label changes (the brew timer's Start/Stop), where aria-pressed would read
+  wrong. Read-only scales are excluded by their `aria-hidden`.
 - **Native UI follows the in-app theme through `AppearancePlugin.swift`.** The
   keyboard, the date picker, the share sheet and the file picker are drawn by
   UIKit, which only knows the device setting; the plugin overrides the window's
@@ -139,6 +140,25 @@
   `ViewController.capacitorDidLoad` and four hand-written entries in
   `project.pbxproj` (build file, file reference, group, Sources phase). Capacitor's
   own plugins are picked up by `cap sync` instead (`CapApp-SPM/Package.swift`).
+
+## Brew timer (new-brew form)
+
+- `BrewTimer.svelte` sits above the time field(s): SHOT TIME for espresso (seconds
+  and tenths), MIN/SEC for pour-over (m:ss). Start and Stop share one spot, so
+  the thumb that started it stops it. While it runs the field fills each whole
+  second, read-only, and the pour-over presets hide; Stop leaves the whole
+  seconds shown (floored, never rounded up); a start-stop under a second writes
+  nothing.
+- **The page owns the timer's only state, `timerStartedAt`** (epoch ms). All
+  readings derive from it and the clock (`$lib/brews/timer`), never from counting
+  ticks: JS timers stop in the background. Because the page holds it, a method
+  switch keeps it running, the draft carries it through the new-bag round trip,
+  and Save settles it first — a refused Save leaves the time it was tapped at.
+- The screen stays on while it runs: the web Wake Lock API (Buffy's port in
+  `native.ts`, no plugin). `allowSleep()` drops its sentinel BEFORE awaiting the
+  release, or a remount's `keepAwake()` sees a stale lock and takes none.
+- Gate: `npm run build && npm run verify:timer` (Playwright's clock, paused where
+  the reading must be exact; a counting stand-in for `navigator.wakeLock`).
 
 ## Bag-label scan (native only)
 

@@ -17,8 +17,9 @@ passes the usual gate (`npm run verify`, `npm run build && npm run verify:duo`,
 
 ## Phase 1 — Scan a bag label
 
-Status (2026-12-05): built, not shipped. The scan runs when a label photo is
-added (no separate button), as in Chawan.
+Status: on TestFlight as 1.10 (build 24), 2026-12-05; not submitted for review.
+The scan runs when a label photo is added (no separate button), as in Chawan.
+Waiting on a real-bag test and real bag photos.
 
 Goal: a new bag is filled from one photo instead of typing.
 
@@ -38,6 +39,10 @@ Goal: a new bag is filled from one photo instead of typing.
 - Cannot be verified here: the camera on real bags. That check is the user's.
 
 ## Phase 2 — Brew timer in the form
+
+Status (2026-12-06): built, not shipped. Built from the existing design system
+(bordered Start, prominent Stop, the fields' own box) rather than a Claude Design
+round; the web Wake Lock API instead of a keep-awake plugin (as in Buffy).
 
 Goal: start and stop a timer where the time is entered today.
 

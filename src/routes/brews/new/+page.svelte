@@ -25,6 +25,8 @@
 	import BalanceScale from '$lib/components/BalanceScale.svelte';
 	import ExtractionScale from '$lib/components/ExtractionScale.svelte';
 	import ScaleAssist from '$lib/components/ScaleAssist.svelte';
+	import BrewTimer from '$lib/components/BrewTimer.svelte';
+	import { elapsedMs, restoredStart, splitMinutes, wholeSeconds } from '$lib/brews/timer';
 	import PhotoInput from '$lib/components/PhotoInput.svelte';
 	import { scale } from '$lib/scale/scale.svelte';
 
@@ -46,6 +48,11 @@
 	let brewTimeSeconds = $state<number | null>(null);
 	let brewMinutes = $state<number | null>(null);
 	let brewSecondsPart = $state<number | null>(null);
+	// The stopwatch (BrewTimer): when it was started, or null. Lives here, not in
+	// the timer, so the draft carries a running timer through the new-bag round
+	// trip, a method switch keeps it running, and Save can settle it.
+	let timerStartedAt = $state<number | null>(null);
+	const timing = $derived(timerStartedAt != null);
 	let grindSetting = $state('');
 	let notes = $state('');
 	let photo = $state<string | null | undefined>(undefined);
@@ -154,6 +161,7 @@
 					balance = d.balance ?? balance;
 					extraction = d.extraction ?? extraction;
 					if (d.brewedAtLocal) brewedAtLocal = d.brewedAtLocal;
+					timerStartedAt = restoredStart(d.timerStartedAt, Date.now());
 				} catch {
 					// Stale or corrupt draft — thrown deliberately above for staleness.
 					// Either way the form just keeps its defaults; the draft is dropped below.
@@ -443,6 +451,7 @@
 			balance,
 			extraction,
 			brewedAtLocal,
+			timerStartedAt,
 			savedAt: Date.now()
 		};
 		sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -474,6 +483,25 @@
 		brewSecondsPart = total % 60;
 	}
 
+	/** The timer's reading, into whichever time field(s) the method has. */
+	function fillTime(seconds: number) {
+		if (method === 'espresso') {
+			brewTimeSeconds = seconds;
+		} else {
+			const t = splitMinutes(seconds);
+			brewMinutes = t.minutes;
+			brewSecondsPart = t.seconds;
+		}
+	}
+
+	/** Save with the timer still running: stop it, and the brew gets its time. */
+	function settleTimer() {
+		if (timerStartedAt == null) return;
+		const s = wholeSeconds(elapsedMs(timerStartedAt, Date.now()));
+		timerStartedAt = null;
+		if (s >= 1) fillTime(s);
+	}
+
 	const actualRatio = $derived.by(() => {
 		if (!doseGrams || doseGrams <= 0) return null;
 		if (method === 'pour-over' && waterGrams) return waterGrams / doseGrams;
@@ -494,6 +522,7 @@
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		error = null;
+		settleTimer();
 		submitting = true;
 
 		try {
@@ -926,6 +955,14 @@
 				<!-- Live scale assist — fills the yield/time fields below -->
 				<ScaleAssist {doseGrams} bind:yieldGrams bind:brewTimeSeconds />
 
+				<!-- Stopwatch — fills SHOT TIME below -->
+				<BrewTimer
+					bind:startedAt={timerStartedAt}
+					unit="seconds"
+					label="Shot timer"
+					onfill={fillTime}
+				/>
+
 				<!-- Yield + Shot time (the two manual fields; assist-ready notches) -->
 				<div class="grid grid-cols-2 gap-3">
 					<div>
@@ -966,6 +1003,7 @@
 							<input
 								type="number"
 								bind:value={brewTimeSeconds}
+								readonly={timing}
 								step="1"
 								min="1"
 								required
@@ -1252,7 +1290,14 @@
 				<!-- Brew time -->
 				<div>
 					<Eyebrow class="mb-2">BREW TIME</Eyebrow>
-					<div class="grid grid-cols-2 gap-3">
+					<!-- Stopwatch — fills MIN and SEC below -->
+					<BrewTimer
+						bind:startedAt={timerStartedAt}
+						unit="minutes"
+						label="Brew timer"
+						onfill={fillTime}
+					/>
+					<div class="mt-3 grid grid-cols-2 gap-3">
 						<div>
 							<div
 								class="mb-2 font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
@@ -1262,6 +1307,7 @@
 							<input
 								type="number"
 								bind:value={brewMinutes}
+								readonly={timing}
 								step="1"
 								min="0"
 								inputmode="numeric"
@@ -1278,6 +1324,7 @@
 							<input
 								type="number"
 								bind:value={brewSecondsPart}
+								readonly={timing}
 								step="1"
 								min="0"
 								max="59"
@@ -1287,13 +1334,16 @@
 							/>
 						</div>
 					</div>
-					<div class="mt-2 flex flex-wrap gap-2">
-						{#each [150, 165, 180, 195, 210, 240] as s (s)}
-							<Chip onclick={() => applyTimeSeconds(s)}>
-								{Math.floor(s / 60)}:{(s % 60).toString().padStart(2, '0')}
-							</Chip>
-						{/each}
-					</div>
+					<!-- Presets would be overwritten by the next tick while the timer runs. -->
+					{#if !timing}
+						<div class="mt-2 flex flex-wrap gap-2">
+							{#each [150, 165, 180, 195, 210, 240] as s (s)}
+								<Chip onclick={() => applyTimeSeconds(s)}>
+									{Math.floor(s / 60)}:{(s % 60).toString().padStart(2, '0')}
+								</Chip>
+							{/each}
+						</div>
+					{/if}
 				</div>
 
 				<!-- Rating -->

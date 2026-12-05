@@ -127,6 +127,18 @@ describe('wantsLightHaptic', () => {
 		expect(wantsLightHaptic(tapOn(control({ role: 'switch', 'aria-checked': 'true' })))).toBe(true);
 	});
 
+	it('ticks for a control marked data-haptic (the brew timer)', () => {
+		// The selector itself is what is under test here, so closest() answers only
+		// when asked for the attribute.
+		const timerButton = {
+			closest: (selector: string) =>
+				selector.split(',').some((part) => part.trim() === '[data-haptic]')
+					? control({ 'data-haptic': '' })
+					: null
+		} as unknown as EventTarget;
+		expect(wantsLightHaptic(timerButton)).toBe(true);
+	});
+
 	it('stays quiet for anything else', () => {
 		expect(wantsLightHaptic(tapOn(null))).toBe(false);
 	});

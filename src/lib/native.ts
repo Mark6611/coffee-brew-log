@@ -187,3 +187,57 @@ export async function recognizeLabel(image: string): Promise<string[] | null> {
 		return [];
 	}
 }
+
+// ─── Keep the screen on (the brew timer) ─────────────────────────────────────
+// Ported from sibling Buffy: the web Wake Lock API works inside the iOS web
+// view (16.4+) and in the PWA, so no native plugin is needed. The OS drops the
+// lock whenever the page is hidden; reacquireWakeLock() takes it back on return.
+type WakeSentinel = { release: () => Promise<void> };
+let wakeLock: WakeSentinel | null = null;
+let wantWake = false;
+let wakeReq: Promise<WakeSentinel | null> | null = null; // single-flight
+
+/** Keep the screen on while a timer runs. Best-effort: silently nothing where
+ *  the API is missing or refused. */
+export async function keepAwake(): Promise<void> {
+	wantWake = true;
+	try {
+		const nav = navigator as unknown as {
+			wakeLock?: { request: (type: 'screen') => Promise<WakeSentinel | null> };
+		};
+		// A second call while a request is in flight must not fire another — the
+		// first sentinel would be orphaned and held for ever.
+		if (nav.wakeLock && document.visibilityState === 'visible' && !wakeLock && !wakeReq) {
+			wakeReq = nav.wakeLock.request('screen');
+			const sentinel = await wakeReq;
+			wakeReq = null;
+			// allowSleep() may have run while the request was in flight.
+			if (!wantWake) await sentinel?.release().catch(() => {});
+			else wakeLock = sentinel;
+		}
+	} catch {
+		wakeReq = null;
+	}
+}
+
+/** Let the screen sleep again. */
+export async function allowSleep(): Promise<void> {
+	wantWake = false;
+	// Let go of the sentinel BEFORE awaiting its release. A keepAwake() that runs
+	// meanwhile (the timer remounting on a method switch: the old one's teardown,
+	// then the new one's start) must see no lock and take a fresh one; Buffy's
+	// order nulled it after the await and left the screen free to sleep mid-brew.
+	const held = wakeLock;
+	wakeLock = null;
+	try {
+		await held?.release();
+	} catch {
+		/* already released */
+	}
+}
+
+/** Take the lock back after returning to the foreground, if it is still wanted. */
+export async function reacquireWakeLock(): Promise<void> {
+	wakeLock = null; // the OS released it when the page was hidden
+	if (wantWake) await keepAwake();
+}

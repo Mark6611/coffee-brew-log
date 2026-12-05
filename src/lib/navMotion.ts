@@ -129,7 +129,9 @@ export function navMotion(
 // toggles or selects in place — the segmented controls (method, taste, balance,
 // theme) and the chips (roast, origin, process). In this app those are exactly
 // the elements carrying role="switch" or aria-pressed.
-const LIGHT_HAPTIC = '[role="switch"], [aria-pressed]';
+// `data-haptic` is for a control that is a toggle but is not announced as one
+// (the brew timer's Start/Stop: its label changes, so aria-pressed would read wrong).
+const LIGHT_HAPTIC = '[role="switch"], [aria-pressed], [data-haptic]';
 
 type Tappable = {
 	closest?: (selector: string) => unknown;

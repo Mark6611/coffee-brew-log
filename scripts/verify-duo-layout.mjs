@@ -1081,6 +1081,18 @@ try {
 			// list has to go, and the room it borrowed with it.
 			await page.locator('button[aria-label="Clear selection"]').tap();
 			await page.waitForTimeout(450);
+			// The step needs a page too short to bring the coffee field up to the
+			// top of what the keyboard leaves, so that the picker has to borrow room
+			// below it. On the inner display the espresso form outgrew that when the
+			// brew timer arrived (+68px), so the timer is taken out for this step —
+			// the hand-back is what is under test, not the form. (Cutting the form
+			// at the coffee field instead goes too far: a page shorter than the
+			// viewport reads as "borrowed" in the measure below.)
+			await page.evaluate(() => {
+				const t = document.querySelector('[data-brew-timer]');
+				t.setAttribute('data-gate-cut', '');
+				t.style.display = 'none';
+			});
 			if (!(await page.evaluate(pane)).pickerOpen)
 				await page.locator('input[role="combobox"]').tap();
 			await page.waitForSelector('#bag-listbox', { timeout: 3000 }).catch(() => {});
@@ -1108,6 +1120,12 @@ try {
 				);
 			if (rest.past > 1)
 				fail(where, `the page rests ${r1(rest.past)}px past its end after the pick`);
+			await page.evaluate(() => {
+				for (const n of document.querySelectorAll('[data-gate-cut]')) {
+					n.removeAttribute('data-gate-cut');
+					n.style.display = '';
+				}
+			});
 
 			// quick mode: its bag is fixed — the history, and no list to change it
 			const quickId = await page.evaluate(async (name) => {
