@@ -11,6 +11,8 @@
 	import OriginInput from '$lib/components/OriginInput.svelte';
 	import RoastChips from '$lib/components/RoastChips.svelte';
 	import PhotoInput from '$lib/components/PhotoInput.svelte';
+	import LabelScanCard from '$lib/components/LabelScanCard.svelte';
+	import type { LabelFields } from '$lib/bags/labelRead';
 
 	let name = $state('');
 	let photo = $state<string | null | undefined>(undefined);
@@ -27,6 +29,28 @@
 	let dialedRecipeStash: Bag['dialedRecipe'] = undefined;
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
+
+	// The label scan (native only) fills whatever is still empty from the label
+	// photo. It reaches the fields through these two; see LabelScanCard.svelte.
+	let labelScan = $state<LabelScanCard | null>(null);
+	const labelFields = (): LabelFields => ({
+		roaster,
+		origin,
+		roastedAt,
+		process,
+		roastLevel,
+		weightGrams,
+		notes
+	});
+	function applyLabel(patch: Partial<LabelFields>) {
+		if (patch.roaster !== undefined) roaster = patch.roaster;
+		if (patch.origin !== undefined) origin = patch.origin;
+		if (patch.roastedAt !== undefined) roastedAt = patch.roastedAt;
+		if (patch.process !== undefined) process = patch.process;
+		if (patch.roastLevel !== undefined) roastLevel = patch.roastLevel;
+		if (patch.weightGrams !== undefined) weightGrams = patch.weightGrams;
+		if (patch.notes !== undefined) notes = patch.notes;
+	}
 	let loading = $state(true);
 	let notFound = $state(false);
 
@@ -147,7 +171,19 @@
 
 			<div>
 				<Eyebrow class="mb-2">LABEL PHOTO</Eyebrow>
-				<PhotoInput bind:photo label="label photo" />
+				<PhotoInput
+					bind:photo
+					label="label photo"
+					onpicked={(file) => void labelScan?.scanFile(file)}
+					onremoved={() => labelScan?.clear()}
+				/>
+				<LabelScanCard
+					bind:this={labelScan}
+					{name}
+					setName={(n) => (name = n)}
+					current={labelFields}
+					apply={applyLabel}
+				/>
 			</div>
 
 			<div>

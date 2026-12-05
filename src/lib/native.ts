@@ -154,3 +154,36 @@ export async function setNativeAppearance(pref: 'light' | 'dark' | 'system'): Pr
 		/* native shell without the plugin: native UI follows the system, as before */
 	}
 }
+
+// ─── Bag-label reading (LabelScanPlugin.swift, registered in ViewController) ──
+interface LabelScanBridge {
+	recognize(options: { image: string }): Promise<{ lines: string[] }>;
+}
+const LabelScan = registerPlugin<LabelScanBridge>('LabelScan');
+
+// Reading takes a second or so. A call that has not answered by now never will,
+// and the form must not sit on "Reading the label…" for ever.
+const LABEL_READ_TIMEOUT_MS = 20_000;
+
+/**
+ * The text printed on a photographed bag, one line per item — read on the
+ * device, never sent anywhere. `image` is a data: URL. `null` means there is no
+ * recogniser HERE (the web). On the phone the answer is always a list: a photo
+ * with no text, a failed read and a timeout are all "nothing was read", which is
+ * what the person holding the bag needs to be told. What the lines mean is
+ * $lib/bags/labelRead.ts's business.
+ */
+export async function recognizeLabel(image: string): Promise<string[] | null> {
+	if (!isNative) return null;
+	try {
+		const { lines } = await Promise.race([
+			LabelScan.recognize({ image }),
+			new Promise<never>((_, reject) =>
+				setTimeout(() => reject(new Error('label read timed out')), LABEL_READ_TIMEOUT_MS)
+			)
+		]);
+		return Array.isArray(lines) ? lines.filter((l) => typeof l === 'string') : [];
+	} catch {
+		return [];
+	}
+}

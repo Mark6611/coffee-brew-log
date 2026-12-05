@@ -8,10 +8,16 @@
 	// downscaling happens here; the parent just stores the resulting string.
 	let {
 		photo = $bindable(),
-		label = 'Photo'
+		label = 'Photo',
+		onpicked,
+		onremoved
 	}: {
 		photo: string | null | undefined;
 		label?: string;
+		/** The file as it was picked, once it has become the photo — for a reader
+		 *  that wants more pixels than the stored copy keeps (the label scan). */
+		onpicked?: (file: File) => void;
+		onremoved?: () => void;
 	} = $props();
 
 	let input = $state<HTMLInputElement | null>(null);
@@ -30,8 +36,10 @@
 		error = null;
 		try {
 			const data = await fileToPhoto(file);
-			if (data) photo = data;
-			else error = "That file isn't a readable image.";
+			if (data) {
+				photo = data;
+				onpicked?.(file);
+			} else error = "That file isn't a readable image.";
 		} catch {
 			error = "Couldn't process that photo.";
 		} finally {
@@ -45,6 +53,7 @@
 		// null (not undefined) so the upsert clears the server column.
 		photo = null;
 		error = null;
+		onremoved?.();
 	}
 </script>
 

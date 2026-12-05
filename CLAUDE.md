@@ -140,6 +140,29 @@
   `project.pbxproj` (build file, file reference, group, Sources phase). Capacitor's
   own plugins are picked up by `cap sync` instead (`CapApp-SPM/Package.swift`).
 
+## Bag-label scan (native only)
+
+- A label photo added on `bags/new` or `bags/[id]/edit` is read on the device and
+  fills the form. `LabelScanPlugin.swift` (ported from Chawan: Live Text, Vision
+  as the fallback, never both) turns pixels into lines; `src/lib/bags/labelRead.ts`
+  decides what the lines mean; `LabelScanCard.svelte` owns the card. Keep that
+  split: Swift never interprets, and the parser stays unit-testable.
+- The rules: only EMPTY fields are filled, the card names what it filled, one Undo
+  takes it back, and the coffee's NAME is never guessed (the recogniser gives no
+  type sizes, so the roaster and the name cannot be told apart) — the lines that
+  could be it are offered as chips. The parser is conservative on purpose: a wrong
+  value filled in silently is worse than an empty field. "Honey" and "natural"
+  count as a process only beside the word, under a "PROCESS" heading, or alone on
+  their line; a country in an address line is the roaster's, not the coffee's.
+- The reader gets a 2048px copy made from the picked file (`PhotoInput`'s
+  `onpicked`), not the stored 1280px photo: small print needs the pixels.
+- The web has no recogniser: `recognizeLabel` returns `null` and the card never
+  renders. That is a platform limit, not a pose — the form is complete without it.
+- Gate: `npm run build && npm run verify:scan`. It fakes native through
+  Capacitor's own seam (`window.CapacitorCustomPlatform` + `PluginHeaders` /
+  `nativePromise`), so there is no test hook in `src/`. It pins everything after
+  the recogniser; what Live Text reads off a real bag is a device check.
+
 ## iOS 27 SDK: the scene lifecycle is mandatory
 
 - An app built with the iOS 27 SDK without a `UIApplicationSceneManifest` is

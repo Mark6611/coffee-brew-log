@@ -19,7 +19,8 @@
 		"ios": "BUILD_TARGET=capacitor vite build && cap sync ios && cap open ios",
 		"ios:sync": "BUILD_TARGET=capacitor vite build && cap sync ios",
 		"verify": "npm run check && npm run test && npm run lint && npm run build && node scripts/verify-bundle-css.mjs",
-		"verify:duo": "node scripts/verify-duo-layout.mjs"
+		"verify:duo": "node scripts/verify-duo-layout.mjs",
+		"verify:scan": "node scripts/verify-label-scan.mjs"
 	},
 	"devDependencies": {
 		"@capacitor/assets": "^3.0.5",
