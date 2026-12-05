@@ -447,6 +447,13 @@
 			transform: none !important;
 			scale: none !important;
 		}
+		/* The cards press through a CHILD link — has-[a:active]:scale-[0.985]
+		   (BrewCard, the bag list) — so the card itself is never :active, and
+		   its class reads "active]:scale-", which the rule above does not match.
+		   Their scale only ever applies while pressed, so drop it outright. */
+		[class*='active]:scale-'] {
+			scale: none !important;
+		}
 	}
 }
 

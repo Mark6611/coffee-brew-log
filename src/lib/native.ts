@@ -276,3 +276,36 @@ export function endTimerActivity(): Promise<void> {
 	if (!isNative) return Promise.resolve();
 	return inTurn(() => BrewTimerActivity.end());
 }
+
+// ─── Saving a backup (BackupFilePlugin.swift on native) ──────────────────────
+interface BackupFileBridge {
+	save(options: { filename: string; content: string }): Promise<{ status: 'shared' | 'saved' }>;
+}
+const BackupFile = registerPlugin<BackupFileBridge>('BackupFile');
+
+/**
+ * Put a backup file where the user can get at it. On the web: a download. In
+ * the app: the web's <a download> does nothing inside the iOS web view, so the
+ * native side writes it to the app's folder in the Files app and offers the
+ * share sheet. "saved" means it is in Files but was not sent anywhere; that is
+ * still a backup. Throws if the file could not be written.
+ */
+export async function saveBackupFile(
+	filename: string,
+	content: string
+): Promise<'downloaded' | 'saved' | 'shared'> {
+	if (isNative) {
+		const { status } = await BackupFile.save({ filename, content });
+		return status;
+	}
+	const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = filename;
+	document.body.appendChild(a);
+	a.click();
+	document.body.removeChild(a);
+	// Revoked a moment later: some browsers read the blob after click() returns.
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+	return 'downloaded';
+}

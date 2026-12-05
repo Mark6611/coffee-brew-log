@@ -4,7 +4,7 @@
 	import type { Bag, Brew } from '$lib/db/types';
 	import { BagSchema, BrewSchema } from '$lib/db/types';
 	import { listBags, listBrews, bulkImport, wipeAllData } from '$lib/db/repository';
-	import { isNative } from '$lib/native';
+	import { isNative, saveBackupFile } from '$lib/native';
 	import { cloudSyncIsAvailable } from '$lib/native';
 	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
 	import Button from '$lib/components/Button.svelte';
@@ -41,6 +41,7 @@
 	let bagCount = $state(0);
 	let loading = $state(true);
 	let importing = $state(false);
+	let exporting = $state(false);
 	let message = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let fileInput = $state<HTMLInputElement | undefined>();
@@ -100,29 +101,34 @@
 	});
 
 	async function handleExport() {
+		if (exporting) return;
 		error = null;
 		message = null;
-		const [brews, bags] = await Promise.all([listBrews(), listBags()]);
-		const payload = {
-			version: 1,
-			exportedAt: new Date().toISOString(),
-			counts: { brews: brews.length, bags: bags.length },
-			bags,
-			brews
-		};
-		const blob = new Blob([JSON.stringify(payload, null, 2)], {
-			type: 'application/json'
-		});
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		const today = new Date().toISOString().slice(0, 10);
-		a.download = `coffee-brew-log-${today}.json`;
-		document.body.appendChild(a);
-		a.click();
-		document.body.removeChild(a);
-		URL.revokeObjectURL(url);
-		message = `Exported ${brews.length} brews + ${bags.length} bags.`;
+		exporting = true;
+		try {
+			const [brews, bags] = await Promise.all([listBrews(), listBags()]);
+			const payload = {
+				version: 1,
+				exportedAt: new Date().toISOString(),
+				counts: { brews: brews.length, bags: bags.length },
+				bags,
+				brews
+			};
+			const today = new Date().toISOString().slice(0, 10);
+			const filename = `coffee-brew-log-${today}.json`;
+			const how = await saveBackupFile(filename, JSON.stringify(payload, null, 2));
+			const what = `${brews.length} brew${brews.length === 1 ? '' : 's'} and ${bags.length} bag${bags.length === 1 ? '' : 's'}`;
+			// Say where the file is, not just that something happened: on the
+			// phone it lives in the Files app whether or not it was also sent on.
+			message =
+				how === 'downloaded'
+					? `Downloaded ${filename}: ${what}.`
+					: `Backup saved in Files › Coffee Brew Log (${filename}): ${what}.`;
+		} catch (err) {
+			error = `Couldn't save the backup: ${err instanceof Error ? err.message : String(err)}`;
+		} finally {
+			exporting = false;
+		}
 	}
 
 	async function handleWipe() {
@@ -384,13 +390,13 @@
 						<!-- iCloud off: do NOT claim a second copy. Anything logged since the
 						     last sync (or ever, on a device that never synced) is here only. -->
 						With iCloud off, what you log is saved only on this device, and it could be cleared if storage
-						runs low. Sign into iCloud in iOS Settings, or download a backup to be safe.
+						runs low. Sign into iCloud in iOS Settings, or save a backup to be safe.
 					{:else if isNative}
 						<!-- Still asking iCloud — say only what is known. -->
 						This device’s copy could be cleared if storage runs low.
 					{:else}
 						Your brews live only in this browser, and it may clear them if storage runs low or you
-						don’t open the app for a while. Download a backup to be safe.
+						don’t open the app for a while. Save a backup to be safe.
 					{/if}
 				</p>
 			{/if}
@@ -416,7 +422,7 @@
 						variant="bordered"
 						full
 						onclick={handleExport}
-						disabled={brewCount === 0 && bagCount === 0}
+						disabled={exporting || (brewCount === 0 && bagCount === 0)}
 					>
 						<svg
 							width="16"
@@ -432,7 +438,7 @@
 							<path d="M4 6l4 4 4-4" />
 							<path d="M2.5 11.5v1c0 .8.7 1.5 1.5 1.5h8c.8 0 1.5-.7 1.5-1.5v-1" />
 						</svg>
-						Download backup
+						{exporting ? 'Saving…' : isNative ? 'Save backup' : 'Download backup'}
 					</Button>
 					<Button
 						size="medium"
@@ -515,10 +521,10 @@
 					{#if isNative}
 						Deletes every brew and bag — from this device <strong class="text-ink-70"
 							>and your iCloud</strong
-						>, so they also disappear from your other devices. Cannot be undone — download a backup
+						>, so they also disappear from your other devices. Cannot be undone — save a backup
 						first.
 					{:else}
-						Deletes every brew and bag from this device. Cannot be undone — download a backup first.
+						Deletes every brew and bag from this device. Cannot be undone — save a backup first.
 					{/if}
 				</p>
 			</div>

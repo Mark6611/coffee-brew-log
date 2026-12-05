@@ -205,6 +205,17 @@
   `nativePromise`), so there is no test hook in `src/`. It pins everything after
   the recogniser; what Live Text reads off a real bag is a device check.
 
+## Files out of the app (backups)
+
+- **`<a download>` does nothing in the iOS web view**: Capacitor treats the
+  `blob:` URL as an outside link, hands it to the system and cancels it. Until
+  build 27 "Download backup" said "Exported …" and wrote nothing. Every file
+  the app hands out goes through `saveBackupFile()` (`native.ts`): a download
+  on the web; `BackupFilePlugin.swift` in the app, which writes to Documents
+  (shown in the Files app as "Coffee Brew Log", via UIFileSharingEnabled), keeps
+  the newest five, then offers the share sheet. A cancelled share is still a
+  saved backup. Gate: `npm run build && npm run verify:backup`.
+
 ## iOS 27 SDK: the scene lifecycle is mandatory
 
 - An app built with the iOS 27 SDK without a `UIApplicationSceneManifest` is

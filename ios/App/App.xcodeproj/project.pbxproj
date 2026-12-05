@@ -16,6 +16,7 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		509ED208B2D8F3B67BE95D40 /* TimerWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 14C85CDDAEEEAC20E7214BD6 /* TimerWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
+		6D4AF514448DA2EE67898123 /* BackupFilePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC10C64076AE2A2526D7E184 /* BackupFilePlugin.swift */; };
 		7474421BC9E43ABAF1A49A04 /* BrewTimerActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86BE5A2D991B99BAC6950C1D /* BrewTimerActivityPlugin.swift */; };
 		A3F2F84A93D7EF482C6EE418 /* TimerWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC670C5B26EC3D01498D5DD /* TimerWidgetBundle.swift */; };
 		AC16525BABFD0AF7F1921A25 /* BrewTimerAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F50966EEC5191F1A9219D43 /* BrewTimerAttributes.swift */; };
@@ -81,6 +82,7 @@
 		C0FFEE0000000000000000F8 /* AppearancePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearancePlugin.swift; sourceTree = "<group>"; };
 		C0FFEE0000000000000000F9 /* LabelScanPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelScanPlugin.swift; sourceTree = "<group>"; };
 		C2729F999E4600E7BD4ECE11 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		DC10C64076AE2A2526D7E184 /* BackupFilePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackupFilePlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +157,7 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				5A9CAB9371EF4D708ABF5C42 /* SceneDelegate.swift */,
 				86BE5A2D991B99BAC6950C1D /* BrewTimerActivityPlugin.swift */,
+				DC10C64076AE2A2526D7E184 /* BackupFilePlugin.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -286,6 +289,7 @@
 				EE24B1E5D1544CE0BB660B16 /* SceneDelegate.swift in Sources */,
 				E2623255911960D655EF7DC9 /* BrewTimerAttributes.swift in Sources */,
 				7474421BC9E43ABAF1A49A04 /* BrewTimerActivityPlugin.swift in Sources */,
+				6D4AF514448DA2EE67898123 /* BackupFilePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
