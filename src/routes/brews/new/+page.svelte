@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { FOCUS_RING } from '$lib/components/focus';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -29,6 +29,7 @@
 	import { elapsedMs, restoredStart, splitMinutes, wholeSeconds } from '$lib/brews/timer';
 	import PhotoInput from '$lib/components/PhotoInput.svelte';
 	import { scale } from '$lib/scale/scale.svelte';
+	import { endTimerActivity, showTimerActivity } from '$lib/native';
 
 	type Method = 'espresso' | 'pour-over';
 	type Balance = '' | 'light' | 'balanced' | 'heavy';
@@ -53,6 +54,30 @@
 	// trip, a method switch keeps it running, and Save can settle it.
 	let timerStartedAt = $state<number | null>(null);
 	const timing = $derived(timerStartedAt != null);
+
+	// The running timer on the Lock Screen and in the Dynamic Island (native, a
+	// Live Activity). It follows the timer, the method and the coffee; it ends
+	// when the timer stops or the form goes — except on the way to the new-bag
+	// form, which comes back here with the timer still running (the draft).
+	let activityShown = false;
+	let keepActivity = false;
+	$effect(() => {
+		const at = timerStartedAt;
+		const kind = method === 'espresso' ? 'Shot' : 'Brew';
+		const coffee = selectedBag?.name ?? '';
+		if (at == null) {
+			if (activityShown) {
+				activityShown = false;
+				void endTimerActivity();
+			}
+			return;
+		}
+		activityShown = true;
+		void showTimerActivity({ startedAt: at, kind, coffee });
+	});
+	onDestroy(() => {
+		if (activityShown && !keepActivity) void endTimerActivity();
+	});
 	let grindSetting = $state('');
 	let notes = $state('');
 	let photo = $state<string | null | undefined>(undefined);
@@ -459,6 +484,7 @@
 
 	function handleCreateNewBag(name: string) {
 		saveDraft();
+		keepActivity = true;
 		goto(
 			resolve(
 				`/bags/new?name=${encodeURIComponent(name)}&returnTo=${encodeURIComponent('/brews/new')}`

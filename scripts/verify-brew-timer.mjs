@@ -66,9 +66,35 @@ async function open({
 	bag = false,
 	theme,
 	foldable = false,
-	paused = false
+	paused = false,
+	native = false
 } = {}) {
 	const ctx = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
+	// Native faked through Capacitor's own seam (as verify:scan does): the app's
+	// native branches run, and the Live Activity plugin's calls are recorded.
+	// Every other plugin call is refused, which the app already shrugs off.
+	if (native)
+		await ctx.addInitScript(() => {
+			window.CapacitorCustomPlatform = { name: 'ios' };
+			window.__activity = [];
+			window.Capacitor = {
+				PluginHeaders: [
+					{
+						name: 'BrewTimerActivity',
+						methods: [
+							{ name: 'show', rtype: 'promise' },
+							{ name: 'end', rtype: 'promise' }
+						]
+					}
+				],
+				nativePromise: (plugin, method, options) => {
+					if (plugin !== 'BrewTimerActivity')
+						return Promise.reject(new Error(`${plugin}.${method} not stubbed`));
+					window.__activity.push(method === 'show' ? { ...options } : { end: true });
+					return Promise.resolve();
+				}
+			};
+		});
 	await ctx.addInitScript(
 		({ theme, foldable }) => {
 			window.__wake = { requested: 0, released: 0 };
@@ -334,6 +360,107 @@ const wake = (page) => page.evaluate(() => window.__wake);
 		(await field(page, 'SHOT TIME').inputValue()) === '12',
 		await field(page, 'SHOT TIME').inputValue()
 	);
+	await ctx.close();
+}
+
+// ── 4c. The Lock Screen: the form drives the Live Activity (native) ──────
+{
+	const { ctx, page } = await open({ paused: true, native: true, bag: true });
+	const calls = () => page.evaluate(() => window.__activity.splice(0));
+	await page.waitForTimeout(200);
+	check('no Live Activity while the timer is idle', (await calls()).length === 0);
+	await startBtn(page).click();
+	await page.waitForTimeout(100);
+	let c = await calls();
+	const startedAt = c[0]?.startedAt;
+	check(
+		'Start shows it: a shot, the coffee, the start',
+		c.length >= 1 &&
+			c.every((x) => !x.end) &&
+			c.at(-1).kind === 'Shot' &&
+			c.at(-1).coffee === 'Worka Sakaro' &&
+			typeof startedAt === 'number' &&
+			Math.abs(startedAt - (await pageNow(page))) < 1000,
+		JSON.stringify(c)
+	);
+	await page.clock.runFor(5_000);
+	check('the running seconds send nothing (the Lock Screen counts)', (await calls()).length === 0);
+	await page.getByRole('button', { name: 'Pour-over', exact: true }).click();
+	await page.waitForTimeout(100);
+	c = await calls();
+	check(
+		'a method switch updates it in place, same start',
+		c.length >= 1 &&
+			c.every((x) => !x.end) &&
+			c.at(-1).kind === 'Brew' &&
+			c.at(-1).startedAt === startedAt,
+		JSON.stringify(c)
+	);
+	await stopBtn(page).click();
+	await page.waitForTimeout(100);
+	c = await calls();
+	check('Stop ends it', c.length === 1 && c[0].end === true, JSON.stringify(c));
+	await ctx.close();
+}
+{
+	// Leaving for the new-bag form keeps it; coming back updates it; Cancel ends it.
+	const { ctx, page } = await open({ native: true });
+	const calls = () => page.evaluate(() => window.__activity.splice(0));
+	await startBtn(page).click();
+	await page.waitForTimeout(100);
+	await calls();
+	const search = page.locator('input[placeholder="Search or add a coffee…"]');
+	await search.click();
+	await search.fill('Halo Beriti');
+	await page.getByText('Create new bag').click();
+	await page.waitForURL(/\/bags\/new/, { timeout: 10000 });
+	await page.waitForTimeout(200);
+	let c = await calls();
+	check(
+		'off to the new-bag form, it stays on the Lock Screen',
+		!c.some((x) => x.end),
+		JSON.stringify(c)
+	);
+	await page.getByRole('link', { name: /Cancel/ }).click();
+	await page.waitForURL(/\/brews\/new/, { timeout: 10000 });
+	await timer(page).waitFor();
+	await page.waitForTimeout(200);
+	c = await calls();
+	check(
+		'back on the form, it is shown again with the same start',
+		c.length >= 1 && !c.some((x) => x.end) && typeof c.at(-1).startedAt === 'number',
+		JSON.stringify(c)
+	);
+	await page
+		.getByRole('link', { name: /Cancel/ })
+		.first()
+		.click();
+	await page.waitForURL((u) => !u.pathname.endsWith('/brews/new'), { timeout: 10000 });
+	await page.waitForTimeout(200);
+	c = await calls();
+	check(
+		'Cancel with the timer running ends it',
+		c.some((x) => x.end),
+		JSON.stringify(c)
+	);
+	await ctx.close();
+}
+{
+	// Save ends it (the timer is settled first).
+	const { ctx, page } = await open({ native: true, bag: true });
+	const calls = () => page.evaluate(() => window.__activity.splice(0));
+	await page.locator('input[placeholder="e.g. 0.5.5"]').fill('1.3');
+	await field(page, 'YIELD').fill('38');
+	await startBtn(page).click();
+	await page.clock.runFor(3_000);
+	await calls();
+	await page.getByRole('button', { name: /Save brew/ }).click();
+	await page
+		.waitForURL((u) => !u.pathname.endsWith('/brews/new'), { timeout: 10000 })
+		.catch(() => {});
+	await page.waitForTimeout(200);
+	const c = await calls();
+	check('Save ends it', c.some((x) => x.end) && !c.at(-1).kind, JSON.stringify(c));
 	await ctx.close();
 }
 

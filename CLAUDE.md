@@ -157,8 +157,30 @@
 - The screen stays on while it runs: the web Wake Lock API (Buffy's port in
   `native.ts`, no plugin). `allowSleep()` drops its sentinel BEFORE awaiting the
   release, or a remount's `keepAwake()` sees a stale lock and takes none.
+- **The running timer is also a Live Activity** (Lock Screen and Dynamic Island,
+  native only). The form's `$effect` shows it when `timerStartedAt` is set
+  (kind "Shot"/"Brew", the coffee's name) and ends it when the timer stops, on
+  Save and on leaving the form — except for the new-bag round trip, which keeps
+  it (`keepActivity`) and updates it on return. The widget counts up by itself
+  (`Text(_:style: .timer)`): nothing is sent per second. It only shows the time;
+  Stop stays in the app. `BrewTimerActivityPlugin` updates one activity in place,
+  runs calls strictly in order (JS chains them too), ends leftovers at launch,
+  and goes stale an hour after the start.
+- **The app now has a second target: `TimerWidget`** (a WidgetKit extension,
+  bundle `com.mark.brewlog.TimerWidget`, iOS 16.4). It must share the app's
+  `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` (deploy-ios.sh bumps every
+  line; asc-preflight checks they agree; the deploy gate checks the appex inside
+  the signed IPA). Release signs it manually with the "BrewLog TimerWidget App
+  Store" profile, mapped in `ios/ExportOptions.plist`. `Shared/` holds
+  `BrewTimerAttributes.swift`, compiled into both targets. The target was added
+  with the `xcodeproj` gem (it re-sorts the pbxproj, and it links Foundation
+  through a hard-coded old SDK path — remove that link, Swift autolinks it).
+  Only the app needs `NSSupportsLiveActivities`; no App Group is needed while the
+  Live Activity has no buttons.
 - Gate: `npm run build && npm run verify:timer` (Playwright's clock, paused where
-  the reading must be exact; a counting stand-in for `navigator.wakeLock`).
+  the reading must be exact; a counting stand-in for `navigator.wakeLock`; native
+  faked through Capacitor's seam to record the Live Activity calls). What the
+  Lock Screen draws is a simulator or device check.
 
 ## Bag-label scan (native only)
 
@@ -193,7 +215,8 @@
   CLI command exposes — it was run from `@capacitor/cli/dist/tasks`).
 - **The window comes from `Main.storyboard`, not from code.** The manifest names
   the storyboard, so UIKit builds the window — rooted at `ViewController`, where
-  the app-local plugins (CloudSync, Hinge, Appearance) are registered — before
+  the app-local plugins (CloudSync, Hinge, Appearance, LabelScan, BrewTimerActivity)
+  are registered — before
   `scene(_:willConnectTo:)` runs. Never adopt Capacitor's template body there: it
   builds a second window with a plain `CAPBridgeViewController()`, which silently
   drops all of them.

@@ -10,5 +10,6 @@ class ViewController: CAPBridgeViewController {
 		bridge?.registerPluginInstance(HingePlugin())
 		bridge?.registerPluginInstance(AppearancePlugin())
 		bridge?.registerPluginInstance(LabelScanPlugin())
+		bridge?.registerPluginInstance(BrewTimerActivityPlugin())
 	}
 }

@@ -40,7 +40,7 @@ Goal: a new bag is filled from one photo instead of typing.
 
 ## Phase 2 — Brew timer in the form
 
-Status (2026-12-06): built, not shipped. Built from the existing design system
+Status (2026-12-06): on TestFlight as 1.10 (build 25), not submitted. Built from the existing design system
 (bordered Start, prominent Stop, the fields' own box) rather than a Claude Design
 round; the web Wake Lock API instead of a keep-awake plugin (as in Buffy).
 
@@ -55,6 +55,9 @@ Goal: start and stop a timer where the time is entered today.
 - Needs a design round for the control (Claude Design), per the scope rule.
 
 ## Phase 3 — Timer on the Lock Screen
+
+Status (2026-12-06): built, not shipped. Display only (no Stop button on the
+Lock Screen, so no App Group yet). Phase 2 is on TestFlight as 1.10 (build 25).
 
 Goal: a running timer shows on the Lock Screen and in the Dynamic Island.
 

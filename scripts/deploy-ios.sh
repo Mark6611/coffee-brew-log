@@ -28,7 +28,8 @@ if [ -n "$(git status --porcelain)" ]; then
 	echo "NOTE: git tree is dirty — the build-number bump will mix with other changes."
 fi
 
-# 1. Bump CURRENT_PROJECT_VERSION (single App target, Debug + Release in sync)
+# 1. Bump CURRENT_PROJECT_VERSION — every target and config at once (the App and
+#    the TimerWidget extension must agree; asc-preflight checks they do)
 CUR=$(grep -m1 -oE 'CURRENT_PROJECT_VERSION = [0-9]+' "$PBX" | grep -oE '[0-9]+')
 NEXT=$((CUR + 1))
 sed -i '' "s/CURRENT_PROJECT_VERSION = ${CUR};/CURRENT_PROJECT_VERSION = ${NEXT};/g" "$PBX"
@@ -78,8 +79,25 @@ for needle in icloud-container-identifiers icloud-services; do
 done
 VERS=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$ENT_TMP"/Payload/*.app/Info.plist)
 [ "$VERS" = "$NEXT" ] || { echo "FATAL: IPA says build $VERS, expected $NEXT"; rm -rf "$ENT_TMP"; exit 1; }
+
+# 5b. The brew timer's Live Activity lives in a widget extension that must ride
+#     inside the app, carry the app's own version and build (App Store Connect
+#     rejects a mismatch), and be signed as its own bundle.
+APPEX=$(ls -d "$ENT_TMP"/Payload/*.app/PlugIns/TimerWidget.appex 2>/dev/null || true)
+[ -n "$APPEX" ] || { echo "FATAL: TimerWidget.appex is not in the app — no Lock Screen timer."; rm -rf "$ENT_TMP"; exit 1; }
+APP_MKT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$ENT_TMP"/Payload/*.app/Info.plist)
+EX_MKT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APPEX/Info.plist")
+EX_VERS=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APPEX/Info.plist")
+EX_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APPEX/Info.plist")
+[ "$EX_MKT" = "$APP_MKT" ] && [ "$EX_VERS" = "$NEXT" ] || {
+	echo "FATAL: TimerWidget is $EX_MKT ($EX_VERS), the app is $APP_MKT ($NEXT)."
+	rm -rf "$ENT_TMP"
+	exit 1
+}
+[ "$EX_ID" = "com.mark.brewlog.TimerWidget" ] || { echo "FATAL: TimerWidget bundle id is $EX_ID"; rm -rf "$ENT_TMP"; exit 1; }
+codesign --verify --strict "$APPEX" || { echo "FATAL: TimerWidget.appex is not validly signed."; rm -rf "$ENT_TMP"; exit 1; }
 rm -rf "$ENT_TMP"
-echo "    entitlements + version OK"
+echo "    entitlements + version OK (app and TimerWidget)"
 
 # 6. Upload to App Store Connect
 echo "==> Uploading to App Store Connect…"

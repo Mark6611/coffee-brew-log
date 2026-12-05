@@ -241,3 +241,38 @@ export async function reacquireWakeLock(): Promise<void> {
 	wakeLock = null; // the OS released it when the page was hidden
 	if (wantWake) await keepAwake();
 }
+
+// ─── The brew timer on the Lock Screen (BrewTimerActivityPlugin.swift) ───────
+// A Live Activity that counts up from the timer's start by itself (the widget
+// extension draws it, TimerWidget/BrewTimerLiveActivity.swift). Native only, and
+// best-effort: with Live Activities switched off the timer works as before.
+interface BrewTimerActivityBridge {
+	show(options: { startedAt: number; kind: string; coffee: string }): Promise<void>;
+	end(): Promise<void>;
+}
+const BrewTimerActivity = registerPlugin<BrewTimerActivityBridge>('BrewTimerActivity');
+
+// Calls go one after another: an end() sent just after a show() must never land
+// first and leave a stopped timer on the Lock Screen. (The plugin serialises as
+// well; this keeps the order from the moment JS decides it.)
+let activityChain: Promise<void> = Promise.resolve();
+function inTurn(call: () => Promise<void>): Promise<void> {
+	activityChain = activityChain.then(call).catch(() => {});
+	return activityChain;
+}
+
+/** Show the running timer, or update the one already showing. */
+export function showTimerActivity(options: {
+	startedAt: number;
+	kind: 'Shot' | 'Brew';
+	coffee: string;
+}): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(() => BrewTimerActivity.show(options));
+}
+
+/** The timer stopped (or its form is gone): take it off the Lock Screen. */
+export function endTimerActivity(): Promise<void> {
+	if (!isNative) return Promise.resolve();
+	return inTurn(() => BrewTimerActivity.end());
+}
