@@ -17,7 +17,7 @@
 // Usage: npm run build && npm run verify:scan
 // Exits 1 with a listing on any failure, 2 if the build is missing.
 
-import { chromium } from '@playwright/test';
+import { chromium, webkit } from '@playwright/test';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -59,7 +59,8 @@ function check(name, ok, detail = '') {
 	else failures.push(`${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-const browser = await chromium.launch();
+// SCAN_ENGINE=webkit runs the same gate in WebKit, the engine the app uses on iOS.
+const browser = await (process.env.SCAN_ENGINE === 'webkit' ? webkit : chromium).launch();
 
 // A real photo-sized image (3000×2000): the form downscales it through a canvas
 // twice — once for the stored copy, once larger for the reader.
@@ -410,6 +411,57 @@ async function savedBags(page) {
 			(frames) => Array.isArray(frames) && frames[0] === `${h0}px` && frames[1] === `${h1}px`
 		) && h1 > h0,
 		JSON.stringify({ h0, h1, anim })
+	);
+	await ctx.close();
+}
+
+// ── 6c. Picking a name shrinks the card smoothly too ────────────────────
+// The chip row goes, Undo moves up. A screen recording of the 27.2 simulator
+// could not tell a 200ms ease-out from a jump (no frame landed in between), so
+// the shrink is frozen 60ms in here: its keyframes must run from the tall card
+// to the short one, and the frozen frame must sit between them.
+{
+	const { ctx, page } = await open({ lines: LABEL });
+	await attach(page);
+	await read(page)
+		.waitFor({ timeout: 8000 })
+		.catch(() => {});
+	await page.waitForTimeout(400);
+	const h0 = await card(page).evaluate((el) => el.offsetHeight);
+	await card(page).evaluate((el) => {
+		const own = el.animate.bind(el);
+		window.__morph = [];
+		el.animate = (frames, opts) => {
+			const a = own(frames, opts);
+			window.__morph.push(frames.map((f) => f.height));
+			a.pause();
+			a.currentTime = 60;
+			return a;
+		};
+	});
+	await card(page).getByRole('button', { name: 'Worka Sakaro', exact: true }).click();
+	await page
+		.waitForFunction(() => window.__morph.length > 0, null, { timeout: 3000 })
+		.catch(() => {});
+	const mid = await card(page).evaluate((el) => el.offsetHeight);
+	const box = await card(page).boundingBox();
+	if (box)
+		await page.screenshot({
+			path: 'design-review/label-scan--shrink-mid.png',
+			clip: { x: 0, y: Math.max(0, box.y - 24), width: 393, height: box.height + 140 }
+		});
+	await card(page).evaluate((el) => el.getAnimations().forEach((a) => a.finish()));
+	const h1 = await card(page).evaluate((el) => el.offsetHeight);
+	const frames = await page.evaluate(() => window.__morph);
+	check(
+		'picking a name shrinks the card smoothly, not at once',
+		frames.length === 1 &&
+			frames[0][0] === `${h0}px` &&
+			frames[0][1] === `${h1}px` &&
+			h1 < h0 &&
+			mid < h0 &&
+			mid > h1,
+		JSON.stringify({ h0, mid, h1, frames })
 	);
 	await ctx.close();
 }

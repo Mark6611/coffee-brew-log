@@ -233,6 +233,11 @@
   (shown in the Files app as "Coffee Brew Log", via UIFileSharingEnabled), keeps
   the newest five, then offers the share sheet. A cancelled share is still a
   saved backup. Gate: `npm run build && npm run verify:backup`.
+- **A file is named for the LOCAL day** (`backupFilename()`, `$lib/backup`), never
+  `toISOString().slice(0, 10)`: that is the UTC day, and build 28 named every
+  backup made before 07:00 in Thailand for the day before. The plugin prunes by
+  sorting the names, so they must follow the user's calendar. The gate runs in
+  Bangkok at 00:30, when UTC still says yesterday.
 
 ## iOS 27 SDK: the scene lifecycle is mandatory
 

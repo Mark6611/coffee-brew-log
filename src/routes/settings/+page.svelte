@@ -5,6 +5,7 @@
 	import { BagSchema, BrewSchema } from '$lib/db/types';
 	import { listBags, listBrews, bulkImport, wipeAllData } from '$lib/db/repository';
 	import { isNative, saveBackupFile } from '$lib/native';
+	import { backupFilename } from '$lib/backup';
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import { cloudSyncIsAvailable } from '$lib/native';
 	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
@@ -126,8 +127,7 @@
 				bags,
 				brews
 			};
-			const today = new Date().toISOString().slice(0, 10);
-			const filename = `coffee-brew-log-${today}.json`;
+			const filename = backupFilename();
 			const how = await saveBackupFile(filename, JSON.stringify(payload, null, 2));
 			const what = `${brews.length} brew${brews.length === 1 ? '' : 's'} and ${bags.length} bag${bags.length === 1 ? '' : 's'}`;
 			// Say where the file is, not just that something happened: on the

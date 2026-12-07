@@ -7,7 +7,10 @@
 //   - on the web, a real download whose JSON holds every brew and bag;
 //   - in the app (native faked through Capacitor's own seam), the plugin gets
 //     the same file, and the message says where it went;
-//   - a failed save says so and leaves the button usable — never "Exported".
+//   - a failed save says so and leaves the button usable — never "Exported";
+//   - the file is named for the LOCAL day: every context runs in Bangkok at
+//     00:30 on 8 December, when UTC still says the 7th (build 28 named it for
+//     the UTC day — seen in the 27.2 simulator just after midnight).
 //
 // Usage: npm run build && npm run verify:backup
 // Exits 1 with a listing on any failure, 2 if the build is missing.
@@ -55,6 +58,7 @@ function check(name, ok, detail = '') {
 }
 
 const browser = await chromium.launch();
+const JUST_AFTER_MIDNIGHT = new Date('2026-12-07T17:30:00Z');
 const BAG = '3f2b8a7e-1c4d-4e5f-9a6b-7c8d9e0f1a2b';
 
 /** Settings with one bag and two brews. `native`: 'saved' | 'shared' | 'fail'. */
@@ -62,8 +66,11 @@ async function open(native) {
 	const ctx = await browser.newContext({
 		viewport: { width: 393, height: 852 },
 		serviceWorkers: 'block',
-		acceptDownloads: true
+		acceptDownloads: true,
+		timezoneId: 'Asia/Bangkok'
 	});
+	// Fixed, not paused: Date says 00:30 local, timers (the stub's 150ms) still run.
+	await ctx.clock.setFixedTime(JUST_AFTER_MIDNIGHT);
 	if (native)
 		await ctx.addInitScript((mode) => {
 			window.CapacitorCustomPlatform = { name: 'ios' };
@@ -117,8 +124,8 @@ async function open(native) {
 	return { ctx, page };
 }
 
-const today = new Date().toISOString().slice(0, 10);
-const NAME = `coffee-brew-log-${today}.json`;
+// 00:30 on 8 December in Bangkok (UTC+7) is 17:30 on the 7th in UTC.
+const NAME = 'coffee-brew-log-2026-12-08.json';
 
 // ── 1. Web: a real download ─────────────────────────────────────────────
 {
