@@ -12,6 +12,14 @@ describe('navDirection', () => {
 
 	// No screen in this app calls history.back(): "‹ Brews", Cancel and the
 	// return after a save are links and goto()s, so the route tree decides.
+	it('quick log returns to its bag: Cancel from the brew form to a bag page is back', () => {
+		const BAG = '/bags/11111111-1111-4111-8111-111111111111';
+		expect(navDirection('link', undefined, '/brews/new', BAG)).toBe('back');
+		// …and opening it from the bag is onward, as is the bag form (a subtask).
+		expect(navDirection('link', undefined, BAG, '/brews/new')).toBe('forward');
+		expect(navDirection('link', undefined, '/brews/new', '/bags/new')).toBe('forward');
+	});
+
 	it('goes back when a link or goto() leads up the route tree', () => {
 		expect(navDirection('link', undefined, '/brews', '/')).toBe('back');
 		expect(navDirection('link', undefined, ID, '/brews')).toBe('back');
@@ -33,7 +41,7 @@ describe('navDirection', () => {
 	// "Up" means an ancestor, not merely a shorter path.
 	it('treats a shallower screen in another branch as onward, not up', () => {
 		const BAG = '/bags/11111111-1111-4111-8111-111111111111';
-		expect(navDirection('link', undefined, BAG, '/brews')).toBe('forward'); // "See all →"
+		expect(navDirection('link', undefined, BAG, '/brews')).toBe('forward'); // a bag page to the brew list
 		expect(navDirection('link', undefined, BAG, '/bags')).toBe('back');
 		expect(navDirection('link', undefined, ID, BAG)).toBe('forward');
 	});

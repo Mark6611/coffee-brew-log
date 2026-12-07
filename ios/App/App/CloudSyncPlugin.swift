@@ -33,13 +33,18 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 	public let pluginMethods: [CAPPluginMethod] = [
 		CAPPluginMethod(name: "isAvailable", returnType: CAPPluginReturnPromise),
 		CAPPluginMethod(name: "pull", returnType: CAPPluginReturnPromise),
+		CAPPluginMethod(name: "fetch", returnType: CAPPluginReturnPromise),
 		CAPPluginMethod(name: "push", returnType: CAPPluginReturnPromise)
 	]
 
-	// CloudKit hard-caps a modify operation at 400 records; stay well under it
-	// (Apple's guidance on limitExceeded is "split and retry" — we just never
-	// build an oversized batch in the first place).
+	// CloudKit caps a modify operation at 400 records AND at a request size of
+	// about 2 MB. Records here carry the whole row as json, photos included (an
+	// inline JPEG is 135-330 KB once encoded), so counting records alone sent
+	// batches CloudKit refused with limitExceeded — every pass, for good. Chunks
+	// are built under both limits, and Apple's guidance for limitExceeded is
+	// followed anyway: split the chunk in half and try again.
 	private static let pushChunkSize = 200
+	private static let pushChunkBytes = 1_500_000
 
 	// CKContainer.default() validates the iCloud entitlement *synchronously in its
 	// initializer*, and when that entitlement is absent from the signed build it
@@ -72,6 +77,9 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 
 	/// Fetch every record of `type` (full snapshot: nil change token, chaining
 	/// moreComing pages). Resolves { recordsJson: "[{id,updatedAt,json}]" }.
+	/// With `keysOnly: true` it is an INDEX: ids and updatedAt only, json "" —
+	/// the json carries inline photos, and a sync pass needs it only for the
+	/// records iCloud has newer, which it then asks for by id (`fetch`).
 	@objc func pull(_ call: CAPPluginCall) {
 		guard let db else {
 			call.reject("iCloud is not available in this build")
@@ -82,6 +90,7 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 			return
 		}
 		let zone = zoneID(for: type)
+		let keysOnly = call.getBool("keysOnly") ?? false
 		var results: [[String: String]] = []
 		var finished = false // guard against resolve/reject firing twice
 
@@ -106,6 +115,7 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 		func fetchPage(_ token: CKServerChangeToken?) {
 			let config = CKFetchRecordZoneChangesOperation.ZoneConfiguration()
 			config.previousServerChangeToken = token
+			if keysOnly { config.desiredKeys = ["updatedAt"] }
 			let op = CKFetchRecordZoneChangesOperation(recordZoneIDs: [zone], configurationsByRecordZoneID: [zone: config])
 			op.recordWasChangedBlock = { recordID, result in
 				if case .success(let record) = result {
@@ -138,6 +148,69 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 		fetchPage(nil)
 	}
 
+	/// Fetch the full records of `type` with these ids (`ids: [String]`), in
+	/// batches. Resolves { recordsJson: "[{id,updatedAt,json}]" } for the ones
+	/// that exist; one gone since the index was read is simply left out.
+	@objc func fetch(_ call: CAPPluginCall) {
+		guard let db else {
+			call.reject("iCloud is not available in this build")
+			return
+		}
+		guard let type = call.getString("type"), let ids = call.getArray("ids", String.self) else {
+			call.reject("type and ids are required")
+			return
+		}
+		guard !ids.isEmpty else {
+			call.resolve(["recordsJson": "[]"])
+			return
+		}
+		let zone = zoneID(for: type)
+		let recordIDs = ids.map { CKRecord.ID(recordName: $0, zoneID: zone) }
+		let batch = 100
+		let chunks = stride(from: 0, to: recordIDs.count, by: batch).map {
+			Array(recordIDs[$0..<min($0 + batch, recordIDs.count)])
+		}
+		var results: [[String: String]] = []
+
+		// Sequential, like push: the next batch starts once this one answered.
+		func fetchChunk(_ index: Int) {
+			guard index < chunks.count else {
+				let encoded = (try? JSONSerialization.data(withJSONObject: results)).flatMap {
+					String(data: $0, encoding: .utf8)
+				}
+				call.resolve(["recordsJson": encoded ?? "[]"])
+				return
+			}
+			let op = CKFetchRecordsOperation(recordIDs: chunks[index])
+			op.perRecordResultBlock = { recordID, result in
+				if case .success(let record) = result {
+					results.append([
+						"id": recordID.recordName,
+						"updatedAt": (record["updatedAt"] as? String) ?? "",
+						"json": (record["json"] as? String) ?? ""
+					])
+				}
+			}
+			op.fetchRecordsResultBlock = { result in
+				switch result {
+				case .success:
+					fetchChunk(index + 1)
+				case .failure(let error):
+					// Some ids not found (deleted since the index) is a partial
+					// failure, not a failed fetch: what was found is kept. Anything
+					// not fetched is still newer in iCloud and comes next pass.
+					if (error as? CKError)?.code == .partialFailure {
+						fetchChunk(index + 1)
+					} else {
+						call.reject("CloudKit fetch failed: \(error.localizedDescription)")
+					}
+				}
+			}
+			db.add(op)
+		}
+		fetchChunk(0)
+	}
+
 	/// Upsert records of `type`. `recordsJson` is "[{id,updatedAt,json}]".
 	/// Last-write-wins is already resolved on the JS side before this is called, so
 	/// this always overwrites the server copy (.allKeys) rather than diffing.
@@ -163,31 +236,51 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 			return
 		}
 		let zone = zoneID(for: type)
-		let ckRecords: [CKRecord] = items.compactMap { item in
-			guard let id = item["id"] else { return nil }
+		var chunks: [[CKRecord]] = []
+		var current: [CKRecord] = []
+		var currentBytes = 0
+		for item in items {
+			guard let id = item["id"] else { continue }
 			let record = CKRecord(recordType: type, recordID: CKRecord.ID(recordName: id, zoneID: zone))
 			record["updatedAt"] = item["updatedAt"] as CKRecordValue?
 			record["json"] = item["json"] as CKRecordValue?
-			return record
+			let bytes = (item["json"]?.utf8.count ?? 0) + id.utf8.count + 64
+			if !current.isEmpty,
+				current.count >= Self.pushChunkSize || currentBytes + bytes > Self.pushChunkBytes
+			{
+				chunks.append(current)
+				current = []
+				currentBytes = 0
+			}
+			current.append(record)
+			currentBytes += bytes
 		}
-		let chunks = stride(from: 0, to: ckRecords.count, by: Self.pushChunkSize).map {
-			Array(ckRecords[$0..<min($0 + Self.pushChunkSize, ckRecords.count)])
-		}
+		if !current.isEmpty { chunks.append(current) }
 
-		// Sequential: chunk N+1 only starts after chunk N saved, first failure rejects.
-		func pushChunk(_ index: Int) {
-			guard index < chunks.count else {
+		// Sequential: the next chunk only starts after this one saved; the first
+		// failure rejects — except limitExceeded on a chunk of more than one
+		// record, which is split in half and pushed again.
+		var queue = chunks
+		func pushNext() {
+			guard let chunk = queue.first else {
 				call.resolve()
 				return
 			}
-			let op = CKModifyRecordsOperation(recordsToSave: chunks[index], recordIDsToDelete: nil)
+			let op = CKModifyRecordsOperation(recordsToSave: chunk, recordIDsToDelete: nil)
 			op.savePolicy = .allKeys
 			op.modifyRecordsResultBlock = { result in
 				switch result {
 				case .success:
-					pushChunk(index + 1)
+					queue.removeFirst()
+					pushNext()
 				case .failure(let error):
-					call.reject("CloudKit push failed: \(error.localizedDescription)")
+					if (error as? CKError)?.code == .limitExceeded, chunk.count > 1 {
+						let half = chunk.count / 2
+						queue.replaceSubrange(0..<1, with: [Array(chunk[..<half]), Array(chunk[half...])])
+						pushNext()
+					} else {
+						call.reject("CloudKit push failed: \(error.localizedDescription)")
+					}
 				}
 			}
 			db.add(op)
@@ -197,7 +290,7 @@ public class CloudSyncPlugin: CAPPlugin, CAPBridgedPlugin {
 		ensureZone.modifyRecordZonesResultBlock = { result in
 			switch result {
 			case .success:
-				pushChunk(0)
+				pushNext()
 			case .failure(let error):
 				call.reject("CloudKit zone setup failed: \(error.localizedDescription)")
 			}

@@ -272,10 +272,42 @@ async function savedBags(page) {
 	);
 	const text = (await card(page).innerText()).replace(/\s+/g, ' ');
 	check('the card does not claim the roaster', !/Roaster/.test(text), text);
-	await card(page).getByRole('button', { name: 'Worka Sakaro', exact: true }).click();
+	// Picking a name moves Undo up under the finger: a second tap right away is
+	// the same gesture, and must not undo everything. Both taps in one tick, so
+	// the check does not depend on how fast the browser answers.
+	await card(page).evaluate((el) => {
+		const buttons = () => [...el.querySelectorAll('button')];
+		buttons()
+			.find((b) => b.textContent.trim() === 'Worka Sakaro')
+			.click();
+		buttons()
+			.find((b) => b.textContent.trim() === 'Undo')
+			.click();
+	});
+	const named = (await card(page).innerText()).replace(/\s+/g, ' ');
+	check('a picked name counts as filled from the label', /Name, Origin/.test(named), named);
+	check(
+		'an Undo tap right after picking a name is ignored',
+		(await nameIn(page).inputValue()) === 'Worka Sakaro' &&
+			(await weightIn(page).inputValue()) === '250'
+	);
+	// The person corrects a field the scan filled: Undo leaves the correction.
+	await field(page, 'WEIGHT (G)').fill('340');
+	await page.waitForTimeout(350);
 	await card(page).getByRole('button', { name: 'Undo' }).click();
+	check(
+		'undo leaves a field the person corrected',
+		(await weightIn(page).inputValue()) === '340',
+		await weightIn(page).inputValue()
+	);
+	const undoneText = (await card(page).innerText()).replace(/\s+/g, ' ');
+	check(
+		'and says the hand-made change was kept',
+		/What you changed by hand is kept/.test(undoneText),
+		undoneText
+	);
+	await weightIn(page).fill('');
 	check('undo empties the origin', (await originIn(page).inputValue()) === '');
-	check('undo empties the weight', (await weightIn(page).inputValue()) === '');
 	check('undo empties the roast date', (await dateIn(page).inputValue()) === '');
 	check('undo clears the process', (await washed(page).getAttribute('aria-pressed')) === 'false');
 	check('undo takes the chosen name back', (await nameIn(page).inputValue()) === '');
@@ -290,6 +322,10 @@ async function savedBags(page) {
 		(await page.locator('img[alt$="photo"]').count()) === 1
 	);
 	await card(page).getByRole('button', { name: 'Dismiss' }).click();
+	// It slides away (200 ms), then is gone.
+	await card(page)
+		.waitFor({ state: 'detached', timeout: 2000 })
+		.catch(() => {});
 	check('dismiss removes the card', (await card(page).count()) === 0);
 	await ctx.close();
 }
@@ -303,6 +339,7 @@ async function savedBags(page) {
 		.catch(() => {});
 	await card(page).getByRole('button', { name: 'Worka Sakaro', exact: true }).click();
 	await nameIn(page).fill('Worka Sakaro Lot 2');
+	await page.waitForTimeout(350);
 	await card(page).getByRole('button', { name: 'Undo' }).click();
 	check(
 		'undo leaves a name that was edited by hand',
@@ -347,6 +384,33 @@ async function savedBags(page) {
 	await page.waitForTimeout(1500);
 	check('a stale reading fills nothing', (await roasterIn(page).inputValue()) === '');
 	check('and shows no card', (await card(page).count()) === 0);
+	await ctx.close();
+}
+
+// ── 6b. The card grows from "Reading…" to the result smoothly ───────────
+{
+	const { ctx, page } = await open({ lines: LABEL, delay: 600 });
+	await attach(page);
+	await page
+		.locator('[data-label-scan="reading"]')
+		.waitFor({ timeout: 8000 })
+		.catch(() => {});
+	// Let the slide-in finish, so "Reading…" is at its own height.
+	await page.waitForTimeout(400);
+	const h0 = await card(page).evaluate((el) => el.offsetHeight);
+	await read(page).waitFor({ timeout: 8000 });
+	const anim = await card(page).evaluate((el) =>
+		el.getAnimations().map((a) => a.effect?.getKeyframes?.().map((k) => k.height))
+	);
+	await page.waitForTimeout(400);
+	const h1 = await card(page).evaluate((el) => el.offsetHeight);
+	check(
+		'the card animates its height from Reading… to the result',
+		anim.some(
+			(frames) => Array.isArray(frames) && frames[0] === `${h0}px` && frames[1] === `${h1}px`
+		) && h1 > h0,
+		JSON.stringify({ h0, h1, anim })
+	);
 	await ctx.close();
 }
 

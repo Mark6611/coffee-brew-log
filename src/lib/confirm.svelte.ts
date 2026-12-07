@@ -1,8 +1,9 @@
 // Promise-based confirm store: call `confirmSheet({...})` from any handler and
 // await the boolean, exactly like window.confirm — so call sites keep their
 // shape. A singleton <ConfirmSheet /> in +layout.svelte renders the pending
-// request. Replaces window.confirm ONLY at the destructive sites + the
-// discard-changes sites; reversible confirms (archive, import) stay native.
+// request. Replaces window.confirm wherever the app asks first. A reversible
+// action (archive, unarchive) passes `destructive: false` for the copper button
+// instead of the red one.
 
 export interface ConfirmRequest {
 	title: string;

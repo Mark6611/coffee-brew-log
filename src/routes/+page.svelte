@@ -28,33 +28,47 @@
 		}
 	}
 
+	// "Now" for the greeting, the date and the week. A phone resumes the app the
+	// next morning without reloading it, so it is refreshed (with the data) every
+	// time the app comes back to the front, or it kept yesterday's greeting.
+	let now = $state(new Date());
+
 	onMount(() => {
 		load();
 		const onSynced = () => load();
+		const onVisible = () => {
+			if (document.visibilityState !== 'visible') return;
+			now = new Date();
+			void load();
+		};
 		window.addEventListener('brewlog:synced', onSynced);
-		return () => window.removeEventListener('brewlog:synced', onSynced);
+		document.addEventListener('visibilitychange', onVisible);
+		return () => {
+			window.removeEventListener('brewlog:synced', onSynced);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 
-	const stats = $derived(weekStats(allBrews));
+	const stats = $derived(weekStats(allBrews, now));
 	const activeBagCount = $derived(allBags.filter((b) => !b.archived).length);
 	const lastBrew = $derived(allBrews[0]);
 	const lastBrewBag = $derived(
 		lastBrew?.bagId ? allBags.find((b) => b.id === lastBrew.bagId) : undefined
 	);
 
-	const todayEyebrow = (() => {
-		const d = new Date();
+	const todayEyebrow = $derived.by(() => {
+		const d = now;
 		const day = d.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
 		const md = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }).toUpperCase();
 		return `${day} · ${md}`;
-	})();
+	});
 
-	const greeting = (() => {
-		const h = new Date().getHours();
+	const greeting = $derived.by(() => {
+		const h = now.getHours();
 		if (h < 12) return 'Good morning.';
 		if (h < 18) return 'Good afternoon.';
 		return 'Good evening.';
-	})();
+	});
 </script>
 
 <svelte:head>
@@ -108,7 +122,10 @@
 		{#if allBrews.length > 0}
 			<div class="px-5 pt-4">
 				<Eyebrow class="mb-2">This week</Eyebrow>
-				<div class="grid grid-cols-3 gap-3">
+				<!-- Three across at the default text size; two across once Larger Text
+				     makes the labels too wide (rem follows Dynamic Type here), where
+				     FAVORITES ran past its card. -->
+				<div class="grid grid-cols-[repeat(auto-fit,minmax(6rem,1fr))] gap-3">
 					<div class="rounded-card border border-hairline bg-surface px-4 pt-4 pb-4">
 						<div class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase">
 							BREWS

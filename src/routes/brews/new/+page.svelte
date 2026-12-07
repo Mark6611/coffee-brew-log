@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { FOCUS_RING } from '$lib/components/focus';
 	import { onDestroy, onMount } from 'svelte';
+	import { slide } from 'svelte/transition';
+	import { motion } from '$lib/motion.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -55,6 +57,19 @@
 	let timerStartedAt = $state<number | null>(null);
 	const timing = $derived(timerStartedAt != null);
 
+	// While the timer runs, Return/Go in a field only puts the keyboard away.
+	// The time fields are read-only then, which takes them out of form
+	// validation, so Return used to save the brew mid-pour and stop the timer.
+	// The picker's own Enter runs first and is left alone (defaultPrevented);
+	// the notes textarea still takes newlines.
+	let formEl = $state<HTMLFormElement | null>(null);
+	function returnOnlyDismisses(e: KeyboardEvent) {
+		if (!timing || e.defaultPrevented || e.key !== 'Enter') return;
+		if (!(e.target instanceof HTMLInputElement) || !formEl?.contains(e.target)) return;
+		e.preventDefault();
+		e.target.blur();
+	}
+
 	// The running timer on the Lock Screen and in the Dynamic Island (native, a
 	// Live Activity). It follows the timer, the method and the coffee; it ends
 	// when the timer stops or the form goes — except on the way to the new-bag
@@ -93,6 +108,8 @@
 	// method/bag/brewed-at chrome and stages the grind handed over in the URL.
 	let quickMode = $state(false);
 	let urlGrind: string | null = null;
+	let urlDose: number | null = null;
+	let urlTemp: number | null = null;
 
 	const selectedBag = $derived(allBags.find((b) => b.id === bagId) ?? null);
 
@@ -158,6 +175,12 @@
 		// Compass yield moves hand a target yield over too ("pull to 39g").
 		const urlYield = Number(params.get('yield'));
 		if (Number.isFinite(urlYield) && urlYield > 0) yieldGrams = urlYield;
+		// A dialed bag's "Log a shot" hands over its whole recipe: dose and temp
+		// too, which then win over the last shot's (an experiment would carry).
+		const urlDoseN = Number(params.get('dose'));
+		if (Number.isFinite(urlDoseN) && urlDoseN > 0) urlDose = urlDoseN;
+		const urlTempN = Number(params.get('temp'));
+		if (Number.isFinite(urlTempN) && urlTempN > 0) urlTemp = urlTempN;
 		const urlBagId = params.get('bagId');
 		if (params.get('method') === 'espresso') method = 'espresso';
 
@@ -187,6 +210,7 @@
 					extraction = d.extraction ?? extraction;
 					if (d.brewedAtLocal) brewedAtLocal = d.brewedAtLocal;
 					timerStartedAt = restoredStart(d.timerStartedAt, Date.now());
+					photo = d.photo ?? photo;
 				} catch {
 					// Stale or corrupt draft — thrown deliberately above for staleness.
 					// Either way the form just keeps its defaults; the draft is dropped below.
@@ -290,18 +314,25 @@
 		if (key === grindCtx) return;
 		if (bagId && !selectedBag) return; // wait for data to load before claiming
 		const firstInit = grindCtx === '';
+		// The method this context replaces ('' on the first claim, a draft
+		// restore included).
+		const prevMethod = grindCtx.split('|')[1] ?? '';
 		grindCtx = key;
 		grindApplied = false;
 		if (method === 'espresso') {
 			if (quickMode && lastShot) {
-				// Carry over what the strip advertises: last shot's dose + temp.
-				doseGrams = lastShot.doseGrams;
-				waterTempC = lastShot.waterTempC ?? null;
+				// Carry over what the strip advertises: last shot's dose + temp —
+				// unless the link brought a settled recipe's.
+				doseGrams = urlDose ?? lastShot.doseGrams;
+				waterTempC = urlTemp ?? lastShot.waterTempC ?? null;
 			} else if (doseGrams == null) {
 				doseGrams = ESPRESSO_DEFAULT_DOSE;
 			}
-		} else if (doseGrams === ESPRESSO_DEFAULT_DOSE) {
-			// Don't leak the espresso default into the pour-over form.
+		} else if (prevMethod === 'espresso' && doseGrams === ESPRESSO_DEFAULT_DOSE) {
+			// Don't leak the espresso default into the pour-over form — on an
+			// actual switch from espresso only. 18 g is also the commonest V60
+			// dose: a restored draft ("Brew again", the new-bag round trip) or a
+			// bag change within pour-over must keep it.
 			doseGrams = null;
 		}
 		// Auto-fill sources only: an explicit URL handoff (user tapped a CTA),
@@ -477,9 +508,20 @@
 			extraction,
 			brewedAtLocal,
 			timerStartedAt,
+			// The cup photo too: it is the one field that cannot be re-typed. A
+			// photo can overflow session storage; then the rest still goes.
+			photo,
 			savedAt: Date.now()
 		};
-		sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+		try {
+			sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+		} catch {
+			try {
+				sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, photo: undefined }));
+			} catch {
+				/* no draft: the new-bag trip still goes ahead */
+			}
+		}
 	}
 
 	function handleCreateNewBag(name: string) {
@@ -633,6 +675,8 @@
 	<title>New brew</title>
 </svelte:head>
 
+<svelte:document onkeydown={returnOnlyDismisses} />
+
 <!-- .split: on the unfolded iPhone Duo the form takes the RIGHT half — the one
      you touch — and the pane the left (layout.css swaps them; the form stays
      first in source order): the list of bags until one is chosen, then that
@@ -640,11 +684,13 @@
      list is that list, and the history opens as a sheet from the History
      button. -->
 <div class="split">
-	<form onsubmit={handleSubmit} class="split-main mx-auto max-w-2xl pb-20">
+	<form bind:this={formEl} onsubmit={handleSubmit} class="split-main mx-auto max-w-2xl pb-20">
 		<!-- Header row -->
 		<div class="flex items-center justify-between gap-2 px-5 pt-2 pb-2">
+			<!-- Quick log was opened from a bag (or a shot of it): Cancel goes back
+			     there, arriving from the left (navMotion RETURNS). -->
 			<a
-				href={resolve('/brews')}
+				href={quickMode && bagId ? resolve('/bags/[id]', { id: bagId }) : resolve('/brews')}
 				class="flex h-9 items-center gap-1 text-[calc(var(--dt-base)*15/17)] text-copper-dk transition-colors hover:text-copper dark:text-copper dark:hover:text-ink"
 			>
 				<svg
@@ -683,14 +729,21 @@
 			>
 				New brew
 			</h1>
+		{:else}
+			<!-- Quick log shows no title; VoiceOver's heading rotor still needs one. -->
+			<h1 class="sr-only">Log a shot{selectedBag ? `, ${selectedBag.name}` : ''}</h1>
 		{/if}
 
 		<div class="space-y-5 px-5 {quickMode ? 'pt-2' : ''}">
 			{#if !quickMode && pristine && mostRecentBrew}
-				<!-- Repeat last brew — copy the most recent log, then edit the deltas. -->
+				<!-- Repeat last brew — copy the most recent log, then edit the deltas.
+				     It goes with the first entry; it slides shut (out only — it would
+				     otherwise slide in as the brews load) instead of leaving the whole
+				     form to jump up under the finger. -->
 				<button
 					type="button"
 					onclick={repeatLast}
+					out:slide={motion({ duration: 200 })}
 					class="press flex w-full items-center gap-3 rounded-card border border-hairline bg-surface px-4 py-3 text-left hover:border-copper/50"
 				>
 					<span
@@ -745,6 +798,7 @@
 				<div>
 					<Eyebrow class="mb-2">BREWED AT</Eyebrow>
 					<input
+						aria-label="Brewed at"
 						type="datetime-local"
 						bind:value={brewedAtLocal}
 						required
@@ -849,6 +903,7 @@
 					</div>
 					<div class="relative">
 						<input
+							aria-label="Grind setting"
 							type="text"
 							bind:value={grindSetting}
 							required
@@ -1003,6 +1058,7 @@
 								aria-hidden="true"
 							></span>
 							<input
+								aria-label="Yield in grams"
 								type="number"
 								bind:value={yieldGrams}
 								step="0.1"
@@ -1027,6 +1083,7 @@
 								aria-hidden="true"
 							></span>
 							<input
+								aria-label="Shot time in seconds"
 								type="number"
 								bind:value={brewTimeSeconds}
 								readonly={timing}
@@ -1083,6 +1140,7 @@
 										class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 									>
 										<input
+											aria-label="Dose in grams"
 											type="number"
 											bind:value={doseGrams}
 											step="0.1"
@@ -1100,6 +1158,7 @@
 										class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 									>
 										<input
+											aria-label="Brew temperature in °C"
 											type="number"
 											bind:value={waterTempC}
 											step="0.5"
@@ -1148,6 +1207,7 @@
 							<div>
 								<Eyebrow class="mb-2">NOTES</Eyebrow>
 								<textarea
+									aria-label="Notes"
 									bind:value={notes}
 									rows="3"
 									placeholder="Syrupy, chocolate finish…"
@@ -1171,6 +1231,7 @@
 							class="field-wrapper flex min-h-14 items-center gap-2 rounded-input border border-hairline bg-surface px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 						>
 							<input
+								aria-label="Dose in grams"
 								type="number"
 								bind:value={doseGrams}
 								step="0.1"
@@ -1189,6 +1250,7 @@
 							class="field-wrapper flex min-h-14 items-center gap-2 rounded-input border border-hairline bg-surface px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 						>
 							<input
+								aria-label="Water in grams"
 								type="number"
 								bind:value={waterGrams}
 								step="1"
@@ -1223,6 +1285,7 @@
 				<div>
 					<Eyebrow class="mb-2">GRIND · FELLOW ODE 2</Eyebrow>
 					<input
+						aria-label="Grind setting"
 						type="text"
 						bind:value={grindSetting}
 						required
@@ -1300,6 +1363,7 @@
 						class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 					>
 						<input
+							aria-label="Water temperature in °C"
 							type="number"
 							bind:value={waterTempC}
 							step="1"
@@ -1331,6 +1395,7 @@
 								MIN
 							</div>
 							<input
+								aria-label="Brew time, minutes"
 								type="number"
 								bind:value={brewMinutes}
 								readonly={timing}
@@ -1348,6 +1413,7 @@
 								SEC
 							</div>
 							<input
+								aria-label="Brew time, seconds"
 								type="number"
 								bind:value={brewSecondsPart}
 								readonly={timing}
@@ -1409,6 +1475,7 @@
 				<div>
 					<Eyebrow class="mb-2">NOTES</Eyebrow>
 					<textarea
+						aria-label="Notes"
 						bind:value={notes}
 						rows="3"
 						placeholder="Stone fruit, jasmine on cool-down…"
@@ -1424,7 +1491,10 @@
 			{/if}
 
 			{#if error}
-				<div class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger">
+				<div
+					role="alert"
+					class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger"
+				>
 					{error}
 				</div>
 			{/if}

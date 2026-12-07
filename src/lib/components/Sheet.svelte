@@ -37,10 +37,25 @@
 		if (!open) return;
 		openedAt = performance.now();
 		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		// Opened from the keyboard (the opener shows its focus ring)?
+		const byKeyboard = !!opener?.matches(':focus-visible');
 		const unlock = lockScroll();
 		return () => {
 			unlock();
-			opener?.focus({ preventScroll: true });
+			// The opener may be gone from view by now: unfolding the Duo closes the
+			// sheet and hides its History button (.split-hide), and focus() on a
+			// hidden element does nothing — focus fell to the top of the page.
+			// Then it goes to the pane that replaced the sheet.
+			const visible =
+				opener?.isConnected && opener.checkVisibility?.({ visibilityProperty: true }) !== false;
+			// Only for a keyboard user: WebKit rings a control focused from script
+			// after a touch, and a fold is not something to answer with a ring.
+			const target = visible
+				? opener
+				: byKeyboard
+					? document.querySelector<HTMLElement>('[data-pane-back], .split-aside button')
+					: null;
+			target?.focus({ preventScroll: true });
 		};
 	});
 

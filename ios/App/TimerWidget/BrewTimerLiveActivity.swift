@@ -5,10 +5,12 @@ import WidgetKit
 // The running brew timer on the Lock Screen and in the Dynamic Island. It only
 // shows the time: Stop is in the app, where the time lands in the form.
 //
-// The count is Text(_:style: .timer) from the start, which the system advances
-// on its own — no update is sent per second, and none could be while the app is
-// suspended. It reads m:ss ("0:27", "2:47"), which is how both the shot and the
-// pour-over are read off a scale.
+// The count is Text(timerInterval:countsDown: false) from the start, which the
+// system advances on its own — no update is sent per second, and none could be
+// while the app is suspended. It reads m:ss ("0:27", "2:47"), which is how both
+// the shot and the pour-over are read off a scale. NOT Text(_:style: .timer):
+// on the iOS 27.2 Lock Screen that rendered as "<1 minute" (seen in the
+// simulator), a phrase where a running count was promised.
 
 /// The app's copper (--color-copper, #9c4a1f) — on the light Lock Screen material.
 private let copper = Color(red: 0.612, green: 0.290, blue: 0.122)
@@ -30,8 +32,13 @@ private func title(_ state: TimerState) -> String {
 private struct ElapsedText: View {
 	let state: TimerState
 	var body: some View {
-		Text(state.startedAt, style: .timer)
-			.monospacedDigit()
+		// Counting up from the start; the far end only bounds it (the activity is
+		// stale after an hour and ends when the app is next opened).
+		Text(
+			timerInterval: state.startedAt...state.startedAt.addingTimeInterval(12 * 3600),
+			countsDown: false
+		)
+		.monospacedDigit()
 	}
 }
 
@@ -90,9 +97,12 @@ struct BrewTimerLiveActivity: Widget {
 			} compactLeading: {
 				Image(systemName: icon(context.state)).foregroundStyle(copperOnDark)
 			} compactTrailing: {
-				// Text(.timer) asks for all the width it is offered; cap it.
+				// Text(.timer) asks for all the width it is offered and lays its
+				// digits out from the leading edge: cap it, and align it to the
+				// island's edge, with room for "10:00".
 				ElapsedText(state: context.state)
-					.frame(maxWidth: 44)
+					.multilineTextAlignment(.trailing)
+					.frame(maxWidth: 52, alignment: .trailing)
 					.foregroundStyle(copperOnDark)
 			} minimal: {
 				Image(systemName: icon(context.state)).foregroundStyle(copperOnDark)

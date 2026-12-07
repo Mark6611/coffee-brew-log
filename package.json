@@ -22,7 +22,8 @@
 		"verify:duo": "node scripts/verify-duo-layout.mjs",
 		"verify:scan": "node scripts/verify-label-scan.mjs",
 		"verify:timer": "node scripts/verify-brew-timer.mjs",
-		"verify:backup": "node scripts/verify-backup.mjs"
+		"verify:backup": "node scripts/verify-backup.mjs",
+		"verify:edit": "node scripts/verify-brew-edit.mjs"
 	},
 	"devDependencies": {
 		"@capacitor/assets": "^3.0.5",

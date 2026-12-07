@@ -115,12 +115,13 @@
   `history.back()` — every "‹ Brews", Cancel and post-save return is a link or a
   `goto()`, and the native shell has no back button or gesture. A move to an
   ANCESTOR of the current screen arrives from the left, anything else from the
-  right (a shallower screen in another branch — a bag's "See all →" to Brews — is
+  right (a shallower screen in another branch — a bag page to Brews — is
   onward, not up); a real history step (the web's back button) keeps its own
-  direction. Two kinds of screen do not sit where the tree says, and each is a
-  named table in `navMotion.ts`: `PARENT` (Privacy hangs off Settings) and
-  `SUBTASKS` (the new-bag form is entered from a brew form and always left by
-  returning to it). A new route like either needs an entry there and a test.
+  direction. Three kinds of move do not follow the tree, and each is a named
+  table in `navMotion.ts`: `PARENT` (Privacy hangs off Settings), `SUBTASKS`
+  (the new-bag form is entered from a brew form and always left by returning to
+  it) and `RETURNS` (quick log's Cancel goes back to the bag it was opened
+  from). A new route like any of them needs an entry there and a test.
 - Reduce Motion: no arrival animation at all (the `$lib/motion` rule).
 - **Haptics are one delegated listener** in the root layout: a light tick for
   `[role="switch"]`, `[aria-pressed]` and `[data-haptic]` controls, native only
@@ -205,6 +206,23 @@
   `nativePromise`), so there is no test hook in `src/`. It pins everything after
   the recogniser; what Live Text reads off a real bag is a device check.
 
+## iCloud sync (native)
+
+- Last-write-wins by `updatedAt`, decided in JS (`cloudSync.ts`); the Swift
+  plugin only moves `{id, updatedAt, json}` records. A pass reads an INDEX of
+  each type (`pull` with `keysOnly`: ids and updatedAt, no json), plans from it
+  (`planSync`, which `mergeRecords` also uses), then `fetch`es in full only the
+  ids iCloud has newer — the json carries inline photos, and every pass used to
+  download all of them. A failed index or fetch fails that type's pass before
+  anything is pushed. Pushes are chunked by count AND bytes (~1.5 MB), and a
+  `limitExceeded` chunk is split in half and retried.
+- A pulled row is written only if this device has nothing newer
+  (`applySynced*`, in a Dexie transaction): a write made during the pass wins.
+- The erase holds sync off for its whole length (`suspendCloudSync`; resume in a
+  `finally`), reads the rows only once quiet, tombstones every row live on
+  EITHER side (a full pull; `wipeTargets`), brews before bags, photos dropped.
+- The foreground pass is skipped when the last good one is under a minute old.
+
 ## Files out of the app (backups)
 
 - **`<a download>` does nothing in the iOS web view**: Capacitor treats the
@@ -241,6 +259,15 @@ PROVISIONING_PROFILE_SPECIFIER=`), NOT `CODE_SIGNING_ALLOWED=NO`: an unsigned
   entitlement and are unaffected. The Duo needs the
   device-specific `iOS-27-2-iPhone19-4` runtime; if 27.x runtimes vanish from
   `simctl list runtimes`, `xcrun simctl runtime scan-and-mount` re-registers them.
+
+## Gates (all against a fresh `npm run build`)
+
+- `npm run verify` (types, unit tests, lint, build, built-CSS floor), then
+  `verify:duo` (Duo layout), `verify:scan` (label scan), `verify:timer` (brew
+  timer + Live Activity calls), `verify:backup` (Save backup), `verify:edit`
+  (brew edit: shot taste/temp, bagless brews, never unlink a brew, `?focus=`).
+  Each fakes native through Capacitor's own seam where it needs to; none has a
+  test hook in `src/`. Run them all before a TestFlight build.
 
 ## Sibling projects on this machine (avoid wrong-repo operations)
 

@@ -7,7 +7,7 @@
 	import { confirmSheet } from '$lib/confirm.svelte';
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import { formatRatio, formatBrewTime, formatTimeAgo } from '$lib/brews/compute';
-	import { freshnessTone, freshnessLabel, freshnessStale, bagConsumption } from '$lib/bags/compute';
+	import { freshnessTone, freshnessLabel, bagConsumption } from '$lib/bags/compute';
 	import { resolveOrigins, originLabel } from '$lib/origin/resolve';
 	import { espressoShotsFor } from '$lib/brews/dialin';
 	import { brewCompass } from '$lib/brews/compass';
@@ -119,7 +119,12 @@
 		const n = nextShot;
 		if (!n) return '';
 		const a = n.action;
-		if (a.kind === 'grind') return `Pull next shot at ${a.target ?? 'adjusted grind'}`;
+		// No target (a grind not in Lagom notation): say the move, since the form
+		// will open on the unchanged grind for the person to adjust.
+		if (a.kind === 'grind')
+			return a.target
+				? `Pull next shot at ${a.target}`
+				: `Pull next shot, ${Math.abs(a.deltaTicks)} ticks ${a.direction}`;
 		if (a.kind === 'yield') return `Pull next shot to ${a.targetG}g`;
 		if (a.kind === 'diagnose') return 'Pull next shot (after prep)';
 		return 'Repeat this shot';
@@ -267,7 +272,6 @@
 							>
 								<span
 									class="inline-block h-[5px] w-[5px] rounded-full"
-									class:freshness-pulse={freshnessStale(bag.roastedAt)}
 									style="background: currentColor"
 									aria-hidden="true"
 								></span>
@@ -326,7 +330,13 @@
 			<!-- Photo -->
 			{#if brew.photo}
 				<div class="overflow-hidden rounded-card-lg border border-hairline bg-surface">
-					<img src={brew.photo} alt="This brew" class="max-h-[340px] w-full object-cover" />
+					<!-- The whole photo, not a crop: on the unfolded Duo and iPad a 340px-high
+					     cover crop showed a third of a portrait shot. Up to 70% of the screen. -->
+					<img
+						src={brew.photo}
+						alt="This brew"
+						class="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
+					/>
 				</div>
 			{/if}
 
@@ -502,7 +512,7 @@
 				</div>
 			{:else}
 				<a
-					href={resolve('/brews/[id]/edit', { id: brew.id })}
+					href={resolve('/brews/[id]/edit?focus=rating', { id: brew.id })}
 					class="press group flex items-center justify-between gap-3 rounded-card border border-dashed border-hairline px-4 py-4 hover:border-copper/50"
 				>
 					<div class="flex items-center gap-3">
@@ -524,7 +534,7 @@
 				</div>
 			{:else}
 				<a
-					href={resolve('/brews/[id]/edit', { id: brew.id })}
+					href={resolve('/brews/[id]/edit?focus=notes', { id: brew.id })}
 					class="press group flex items-center justify-between gap-3 rounded-card border border-dashed border-hairline px-4 py-4 hover:border-copper/50"
 				>
 					<div class="font-display text-[calc(var(--dt-base)*14/17)] text-muted italic">

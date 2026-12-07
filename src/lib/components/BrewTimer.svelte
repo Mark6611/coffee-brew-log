@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { allowSleep, keepAwake, reacquireWakeLock } from '$lib/native';
-	import { elapsedMs, readout, wholeSeconds, type TimerUnit } from '$lib/brews/timer';
+	import { elapsedMs, readout, wholeSeconds, TIMER_MAX_MS, type TimerUnit } from '$lib/brews/timer';
 	import Button from './Button.svelte';
 
 	// The brew form's stopwatch: Start where the time is entered, Stop when the
@@ -42,17 +42,27 @@
 	$effect(() => {
 		if (startedAt == null) return;
 		now = Date.now();
-		void keepAwake();
+		const started = startedAt;
+		// The screen stays on while a brew could still be going — not for ever:
+		// an hour on (the same limit the Live Activity goes stale at) a timer was
+		// forgotten, and a phone left on the counter must be allowed to sleep.
+		const awake = () => elapsedMs(started, Date.now()) < TIMER_MAX_MS;
+		if (awake()) void keepAwake();
+		const sleepAt = setTimeout(
+			() => void allowSleep(),
+			Math.max(0, TIMER_MAX_MS - elapsedMs(started, Date.now()))
+		);
 		const tick = setInterval(() => (now = Date.now()), 100);
 		// Timers stop in the background; the reading is right again on return, and
 		// the OS dropped the wake lock when the page was hidden.
 		const onVisible = () => {
 			if (document.visibilityState !== 'visible') return;
 			now = Date.now();
-			void reacquireWakeLock();
+			if (awake()) void reacquireWakeLock();
 		};
 		document.addEventListener('visibilitychange', onVisible);
 		return () => {
+			clearTimeout(sleepAt);
 			clearInterval(tick);
 			document.removeEventListener('visibilitychange', onVisible);
 			void allowSleep();
@@ -119,17 +129,13 @@
 			>
 		</div>
 	{/if}
-	{#if running}
-		<Button size="regular" variant="prominent" label="Stop timer" data-haptic onclick={stop}
-			>Stop</Button
-		>
-	{:else}
-		<Button
-			size="regular"
-			variant="bordered"
-			label="Start {label.toLowerCase()}"
-			data-haptic
-			onclick={start}>Start</Button
-		>
-	{/if}
+	<!-- One button that changes, not two that swap: a keyboard user's focus
+	     stays on it, so a second Space stops the timer instead of scrolling. -->
+	<Button
+		size="regular"
+		variant={running ? 'prominent' : 'bordered'}
+		label={running ? 'Stop timer' : `Start ${label.toLowerCase()}`}
+		data-haptic
+		onclick={running ? stop : start}>{running ? 'Stop' : 'Start'}</Button
+	>
 </div>

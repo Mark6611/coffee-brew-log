@@ -39,7 +39,20 @@ export function formatTimeAgo(iso: string, now: Date = new Date()): string {
 		return `${weekday} · ${time}`;
 	}
 
-	return past.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase();
+	return monthDay(past, now);
+}
+
+/** "DEC 6", or "DEC 6, 2025" when it is not this year: a log that spans more
+ *  than twelve months (or an imported old backup) must not merge two Dec 6ths.
+ *  It is also the day groups' key, so it has to be unique per day. */
+function monthDay(past: Date, now: Date): string {
+	return past
+		.toLocaleDateString('en-US', {
+			month: 'short',
+			day: 'numeric',
+			...(past.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {})
+		})
+		.toUpperCase();
 }
 
 export interface BrewGroup {
@@ -60,9 +73,7 @@ export function groupBrewsByDay(brews: Brew[], now: Date = new Date()): BrewGrou
 
 function dayKey(iso: string, now: Date): string {
 	const past = new Date(iso);
-	const dateStr = past
-		.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-		.toUpperCase();
+	const dateStr = monthDay(past, now);
 
 	if (past.toDateString() === now.toDateString()) return `TODAY · ${dateStr}`;
 

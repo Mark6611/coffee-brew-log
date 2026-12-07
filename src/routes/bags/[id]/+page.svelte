@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import type { Bag, Brew } from '$lib/db/types';
@@ -12,6 +13,8 @@
 	import { roastMeta } from '$lib/bags/roast';
 	import { costPerGram, costPerCupForBag } from '$lib/stats/cost';
 	import Button from '$lib/components/Button.svelte';
+	import { FOCUS_RING, FOCUS_RING_INSET } from '$lib/components/focus';
+	import { confirmSheet } from '$lib/confirm.svelte';
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import Eyebrow from '$lib/components/Eyebrow.svelte';
 	import ProcessBadge from '$lib/components/ProcessBadge.svelte';
@@ -36,8 +39,16 @@
 		void load(bagId);
 	});
 
-	async function load(id: string) {
-		loading = true;
+	// A sync that brings in changes refreshes the page in place, as the brew
+	// list does — quietly, without the loading state, so nothing flashes.
+	onMount(() => {
+		const onSynced = () => void load(bagId, true);
+		window.addEventListener('brewlog:synced', onSynced);
+		return () => window.removeEventListener('brewlog:synced', onSynced);
+	});
+
+	async function load(id: string, quiet = false) {
+		if (!quiet) loading = true;
 		notFound = false;
 		loadError = false;
 		try {
@@ -84,10 +95,13 @@
 		return sortedAsc.findIndex((b) => b.id === current.id) + 1;
 	});
 
+	// The ratio of the method most brewed from this bag, the one named under it.
+	// Averaging a 1:2 shot with a 1:16.7 pour-over gave a 1:9.3 that is neither.
 	const avgRatioStr = $derived.by(() => {
-		if (brews.length === 0) return null;
-		const sum = brews.reduce((acc, b) => acc + ratio(b), 0);
-		return `1:${(sum / brews.length).toFixed(1)}`;
+		if (!dominantMethod) return null;
+		const same = brews.filter((b) => b.method === dominantMethod);
+		const sum = same.reduce((acc, b) => acc + ratio(b), 0);
+		return `1:${(sum / same.length).toFixed(1)}`;
 	});
 
 	const dominantMethod = $derived.by(() => {
@@ -174,6 +188,12 @@
 		const b = bag;
 		if (!b) return undefined;
 		const q = `bagId=${b.id}&method=espresso&quick=1`;
+		// A dialed bag pulls its settled recipe, the one shown above the button —
+		// not whatever the last shot was (an experiment would carry over).
+		if (b.dialedRecipe)
+			return resolve(
+				`/brews/new?${q}&grind=${encodeURIComponent(b.dialedRecipe.grind)}&yield=${b.dialedRecipe.yieldG}&dose=${b.dialedRecipe.doseG}${b.dialedRecipe.tempC != null ? `&temp=${b.dialedRecipe.tempC}` : ''}`
+			);
 		const a = nextMove?.action;
 		if (a?.kind === 'grind' && a.target)
 			return resolve(`/brews/new?${q}&grind=${encodeURIComponent(a.target)}`);
@@ -216,7 +236,12 @@
 	async function handleReopen() {
 		const b = bag;
 		if (!b) return;
-		if (!confirm('Re-open the dial-in? The settled recipe will be cleared.')) return;
+		const ok = await confirmSheet({
+			title: 'Re-open the dial-in?',
+			body: 'The settled recipe will be cleared. Your shots are kept.',
+			verb: 'Re-open'
+		});
+		if (!ok) return;
 		const updated: Bag = { ...b, dialedRecipe: null };
 		await updateBag(updated);
 		bag = updated;
@@ -225,10 +250,23 @@
 	async function handleArchive() {
 		if (!bag) return;
 		const archive = !bag.archived;
-		const msg = archive
-			? 'Archive this bag? It will be hidden from the bag picker but linked brews keep their reference.'
-			: 'Unarchive this bag?';
-		if (!confirm(msg)) return;
+		const ok = await confirmSheet(
+			archive
+				? {
+						title: 'Archive this bag?',
+						body: 'It leaves the coffee picker. Its brews keep it, and you can unarchive it any time.',
+						verb: 'Archive',
+						// Reversible: the copper button, not the red one.
+						destructive: false
+					}
+				: {
+						title: 'Unarchive this bag?',
+						body: 'It comes back to the coffee picker.',
+						verb: 'Unarchive',
+						destructive: false
+					}
+		);
+		if (!ok) return;
 		await archiveBag(bag.id, archive);
 		bag = { ...bag, archived: archive };
 	}
@@ -313,7 +351,12 @@
 			<!-- Label photo -->
 			{#if bag.photo}
 				<div class="mt-5 overflow-hidden rounded-card border border-hairline bg-surface">
-					<img src={bag.photo} alt="{bag.name} label" class="max-h-[320px] w-full object-cover" />
+					<!-- The whole label, not a crop: reading its print is the point. -->
+					<img
+						src={bag.photo}
+						alt="{bag.name} label"
+						class="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
+					/>
 				</div>
 			{/if}
 
@@ -505,7 +548,7 @@
 								<button
 									type="button"
 									onclick={handleReopen}
-									class="font-mono text-eyebrow font-medium tracking-[0.12em] text-muted uppercase transition-colors hover:text-ink"
+									class="hit-44 {FOCUS_RING} font-mono text-eyebrow font-medium tracking-[0.12em] text-muted uppercase transition-colors hover:text-ink"
 									>Re-open</button
 								>
 							</div>
@@ -523,7 +566,7 @@
 								</span>
 							</div>
 							<p class="mt-2 font-display text-[calc(var(--dt-base)*12.5/17)] text-muted italic">
-								Declared after two consistent shots.
+								{settledAtShot ? `Declared at shot ${settledAtShot}.` : 'Declared dialed.'}
 							</p>
 						</div>
 					{/if}
@@ -623,17 +666,15 @@
 			<!-- Brews list -->
 			{#if brews.length > 0}
 				<div class="mt-6">
-					<div class="mb-2 flex items-center justify-between">
-						<Eyebrow>BREWS · {brews.length}</Eyebrow>
-						<a
-							href={resolve('/brews')}
-							class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase transition-colors hover:text-ink"
-							>See all →</a
-						>
-					</div>
+					<!-- Every brew of this bag is here, so no "See all" (it opened the
+					     whole log, unfiltered). Each row opens its brew. -->
+					<Eyebrow class="mb-2">BREWS · {brews.length}</Eyebrow>
 					<div class="divide-y divide-hairline overflow-hidden rounded-card border border-hairline">
 						{#each brews as brew (brew.id)}
-							<div class="flex items-center justify-between gap-3 bg-surface px-4 py-3">
+							<a
+								href={resolve('/brews/[id]', { id: brew.id })}
+								class="flex items-center justify-between gap-3 bg-surface px-4 py-3 transition-colors hover:bg-paper/60 {FOCUS_RING_INSET}"
+							>
 								<div class="flex items-center gap-3">
 									<span
 										class="w-[62px] shrink-0 font-mono text-[calc(var(--dt-base)*17/17)] font-medium tracking-[-0.01em] text-copper"
@@ -664,8 +705,21 @@
 											/>
 										</svg>
 									{/if}
+									<svg
+										width="12"
+										height="12"
+										viewBox="0 0 16 16"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										aria-hidden="true"
+									>
+										<path d="M6 3l5 5-5 5" />
+									</svg>
 								</div>
-							</div>
+							</a>
 						{/each}
 					</div>
 				</div>

@@ -66,7 +66,8 @@ export interface CloudRecord {
 }
 interface CloudSyncBridge {
 	isAvailable(): Promise<{ available: boolean }>;
-	pull(opts: { type: string }): Promise<{ recordsJson: string }>;
+	pull(opts: { type: string; keysOnly?: boolean }): Promise<{ recordsJson: string }>;
+	fetch(opts: { type: string; ids: string[] }): Promise<{ recordsJson: string }>;
 	push(opts: { type: string; recordsJson: string }): Promise<void>;
 }
 const CloudSync = registerPlugin<CloudSyncBridge>('CloudSync');
@@ -86,6 +87,22 @@ export async function cloudSyncIsAvailable(): Promise<boolean> {
 export async function cloudSyncPull(type: string): Promise<CloudRecord[]> {
 	if (!isNative) return [];
 	const { recordsJson } = await CloudSync.pull({ type });
+	return JSON.parse(recordsJson) as CloudRecord[];
+}
+
+/** Every record of `type` as {id, updatedAt} only (json is ""): what a sync
+ *  pass needs to decide, without downloading every inline photo each time.
+ *  Throws on failure — never an empty cloud. */
+export async function cloudSyncPullIndex(type: string): Promise<CloudRecord[]> {
+	if (!isNative) return [];
+	const { recordsJson } = await CloudSync.pull({ type, keysOnly: true });
+	return JSON.parse(recordsJson) as CloudRecord[];
+}
+
+/** The full records of `type` with these ids (those that still exist). */
+export async function cloudSyncFetch(type: string, ids: string[]): Promise<CloudRecord[]> {
+	if (!isNative || ids.length === 0) return [];
+	const { recordsJson } = await CloudSync.fetch({ type, ids });
 	return JSON.parse(recordsJson) as CloudRecord[];
 }
 
@@ -276,6 +293,13 @@ export function endTimerActivity(): Promise<void> {
 	if (!isNative) return Promise.resolve();
 	return inTurn(() => BrewTimerActivity.end());
 }
+
+// Once per page load, ahead of anything else in the queue. The plugin ends
+// leftovers only at app launch, but iOS can kill the web content alone while
+// the app is in the background; Capacitor then reloads the page without
+// reloading plugins, and the Lock Screen went on counting for a timer no form
+// held. A form restored with a running timer shows it again after this.
+if (isNative) void endTimerActivity();
 
 // ─── Saving a backup (BackupFilePlugin.swift on native) ──────────────────────
 interface BackupFileBridge {

@@ -179,27 +179,31 @@ export async function updateBag(bag: Bag): Promise<void> {
 }
 
 export async function wipeAllData(): Promise<void> {
-	// Read current rows first, then TOMBSTONE them in iCloud (awaited, throws on
-	// failure) before clearing locally. Fire-and-forget once reported success even
-	// when the delete never landed, and any other device would then re-push live
-	// copies over the tombstones on its next pass.
-	const [localBags, localBrews] = await Promise.all([db.bags.toArray(), db.brews.toArray()]);
-	if (isNative) {
-		// Resurrection hazard against iCloud: clearing
-		// local without cloud tombstones means the next sync pulls everything back.
-		// Quiesce first — a queued/in-flight pass that snapshotted pre-wipe rows
-		// would blindly re-push live copies over the tombstones. Awaited + throws,
-		// so a failed wipe is reported as failed.
-		const { pushWipeTombstonesToCloud, quiesceCloudSync } = await import('../cloudSync');
-		await quiesceCloudSync();
-		await pushWipeTombstonesToCloud(localBags, localBrews);
+	// Native: hold iCloud sync off for the whole erase (no pass may run beside
+	// it), read the rows only once it is quiet, TOMBSTONE every live row in iCloud
+	// (awaited, throws on failure), and only then clear locally. Fire-and-forget
+	// once reported success even when the delete never landed, and any other
+	// device would then re-push live copies over the tombstones on its next pass.
+	let resume: (() => void) | null = null;
+	try {
+		if (isNative) {
+			const { suspendCloudSync } = await import('../cloudSync');
+			resume = await suspendCloudSync();
+		}
+		const [localBags, localBrews] = await Promise.all([db.bags.toArray(), db.brews.toArray()]);
+		if (isNative) {
+			const { pushWipeTombstonesToCloud } = await import('../cloudSync');
+			await pushWipeTombstonesToCloud(localBags, localBrews);
+		}
+		// Clear local only after the iCloud tombstones are in — a mid-op failure
+		// must not have already wiped the device while leaving the cloud copy.
+		await db.transaction('rw', db.brews, db.bags, async () => {
+			await db.brews.clear();
+			await db.bags.clear();
+		});
+	} finally {
+		resume?.();
 	}
-	// Clear local only after the iCloud tombstones are in — a mid-op failure must
-	// not have already wiped the device while leaving the cloud copy intact.
-	await db.transaction('rw', db.brews, db.bags, async () => {
-		await db.brews.clear();
-		await db.bags.clear();
-	});
 }
 
 export async function bulkImport(brews: Brew[], bags: Bag[]): Promise<void> {
@@ -269,11 +273,31 @@ export async function listBagsForSync(): Promise<Bag[]> {
 export async function applySyncedBrew(brew: Brew): Promise<void> {
 	const r = BrewSchema.safeParse(brew);
 	if (!r.success) return; // one corrupt cloud record must not poison the pass
-	await db.brews.put(r.data);
+	await db.transaction('rw', db.brews, async () => {
+		if (isNewerHere(await db.brews.get(r.data.id), r.data)) return;
+		await db.brews.put(r.data);
+	});
 }
 
 export async function applySyncedBag(bag: Bag): Promise<void> {
 	const r = BagSchema.safeParse(bag);
 	if (!r.success) return;
-	await db.bags.put(r.data);
+	await db.transaction('rw', db.bags, async () => {
+		if (isNewerHere(await db.bags.get(r.data.id), r.data)) return;
+		await db.bags.put(r.data);
+	});
+}
+
+/** The pass merged against rows it read when it started. A write made on this
+ *  device since then (a favourite, a save, a restore) must not be overwritten
+ *  by the older cloud copy it decided to pull: it is newer, and the next pass
+ *  pushes it. A row with no stamp still loses, as in the merge. */
+function isNewerHere(
+	current: { updatedAt?: string } | undefined,
+	incoming: { updatedAt?: string }
+): boolean {
+	if (!current?.updatedAt) return false;
+	const here = Date.parse(current.updatedAt);
+	const there = incoming.updatedAt ? Date.parse(incoming.updatedAt) : -Infinity;
+	return Number.isFinite(here) && here > there;
 }

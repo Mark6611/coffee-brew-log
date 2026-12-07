@@ -12,6 +12,7 @@
 	import RoastChips from '$lib/components/RoastChips.svelte';
 	import PhotoInput from '$lib/components/PhotoInput.svelte';
 	import LabelScanCard from '$lib/components/LabelScanCard.svelte';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import type { LabelFields } from '$lib/bags/labelRead';
 
 	let name = $state('');
@@ -53,11 +54,26 @@
 	}
 	let loading = $state(true);
 	let notFound = $state(false);
+	let loadError = $state(false);
 
 	const bagId = $derived(page.params.id as string);
 
-	onMount(async () => {
-		const bag = await getBagById(bagId);
+	onMount(load);
+
+	// A failed read (IndexedDB lost after a long suspension, an evicted store)
+	// must not leave the form on "Loading…" for ever: LoadFailed, with a retry.
+	async function load() {
+		loading = true;
+		loadError = false;
+		let bag: Bag | undefined;
+		try {
+			bag = await getBagById(bagId);
+		} catch (e) {
+			console.error('bag edit load failed:', e);
+			loadError = true;
+			loading = false;
+			return;
+		}
 		if (!bag) {
 			notFound = true;
 			loading = false;
@@ -79,7 +95,7 @@
 		// edit-save never strips it (whole-row put + upsert).
 		dialedRecipeStash = bag.dialedRecipe;
 		loading = false;
-	});
+	}
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
@@ -87,6 +103,9 @@
 		submitting = true;
 
 		try {
+			// `required` lets a name of only spaces through; the trimmed name is
+			// what is saved, and the schema's own error would show as raw JSON.
+			if (!name.trim()) throw new Error('Give the bag a name.');
 			const candidate = {
 				id: bagId,
 				name: name.trim(),
@@ -117,7 +136,9 @@
 	<title>Edit bag</title>
 </svelte:head>
 
-{#if loading}
+{#if loadError}
+	<LoadFailed noun="bag" onretry={load} />
+{:else if loading}
 	<p class="py-8 text-center text-sm text-muted">Loading…</p>
 {:else if notFound}
 	<div class="mx-auto max-w-2xl px-5 pt-12 text-center">
@@ -159,6 +180,7 @@
 			<div>
 				<Eyebrow class="mb-2">NAME</Eyebrow>
 				<input
+					aria-label="Bag name"
 					type="text"
 					bind:value={name}
 					autocapitalize="words"
@@ -189,6 +211,7 @@
 			<div>
 				<Eyebrow class="mb-2">ROASTER</Eyebrow>
 				<input
+					aria-label="Roaster"
 					type="text"
 					bind:value={roaster}
 					autocapitalize="words"
@@ -206,6 +229,7 @@
 			<div>
 				<Eyebrow class="mb-2">ROAST DATE</Eyebrow>
 				<input
+					aria-label="Roast date"
 					type="date"
 					bind:value={roastedAt}
 					class="min-h-12 w-full rounded-input border border-hairline bg-paper px-4 py-2 text-ink transition outline-none placeholder:text-muted focus:border-copper focus:ring-2 focus:ring-copper/25"
@@ -237,6 +261,7 @@
 						class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 					>
 						<input
+							aria-label="Weight in grams"
 							type="number"
 							bind:value={weightGrams}
 							step="1"
@@ -250,6 +275,7 @@
 				<div>
 					<Eyebrow class="mb-2">PRICE</Eyebrow>
 					<input
+						aria-label="Price paid"
 						type="number"
 						bind:value={pricePaid}
 						step="0.01"
@@ -263,6 +289,7 @@
 			<div>
 				<Eyebrow class="mb-2">NOTES</Eyebrow>
 				<textarea
+					aria-label="Notes"
 					bind:value={notes}
 					rows="3"
 					class="w-full resize-none rounded-input border border-hairline bg-paper px-4 py-4 font-display text-[max(16px,calc(var(--dt-base)*16/17))] leading-[1.45] text-ink-70 italic transition outline-none placeholder:text-muted focus:border-copper focus:ring-2 focus:ring-copper/25"
@@ -270,7 +297,10 @@
 			</div>
 
 			{#if error}
-				<div class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger">
+				<div
+					role="alert"
+					class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger"
+				>
 					{error}
 				</div>
 			{/if}

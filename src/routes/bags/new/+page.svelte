@@ -84,6 +84,9 @@
 		submitting = true;
 
 		try {
+			// `required` lets a name of only spaces through; the trimmed name is
+			// what is saved, and the schema's own error would show as raw JSON.
+			if (!name.trim()) throw new Error('Give the bag a name.');
 			const candidate = {
 				id: crypto.randomUUID(),
 				name: name.trim(),
@@ -146,6 +149,7 @@
 		<div>
 			<Eyebrow class="mb-2">NAME</Eyebrow>
 			<input
+				aria-label="Bag name"
 				type="text"
 				bind:value={name}
 				placeholder="e.g. Worka Sakaro"
@@ -177,6 +181,7 @@
 		<div>
 			<Eyebrow class="mb-2">ROASTER</Eyebrow>
 			<input
+				aria-label="Roaster"
 				type="text"
 				bind:value={roaster}
 				placeholder="e.g. Sey Coffee"
@@ -195,6 +200,7 @@
 		<div>
 			<Eyebrow class="mb-2">ROAST DATE</Eyebrow>
 			<input
+				aria-label="Roast date"
 				type="date"
 				bind:value={roastedAt}
 				class="min-h-12 w-full rounded-input border border-hairline bg-paper px-4 py-2 text-ink transition outline-none placeholder:text-muted focus:border-copper focus:ring-2 focus:ring-copper/25"
@@ -226,6 +232,7 @@
 					class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 				>
 					<input
+						aria-label="Weight in grams"
 						type="number"
 						bind:value={weightGrams}
 						step="1"
@@ -240,6 +247,7 @@
 			<div>
 				<Eyebrow class="mb-2">PRICE</Eyebrow>
 				<input
+					aria-label="Price paid"
 					type="number"
 					bind:value={pricePaid}
 					step="0.01"
@@ -254,6 +262,7 @@
 		<div>
 			<Eyebrow class="mb-2">NOTES</Eyebrow>
 			<textarea
+				aria-label="Notes"
 				bind:value={notes}
 				rows="3"
 				placeholder="Taste notes from the roaster…"
@@ -262,7 +271,10 @@
 		</div>
 
 		{#if error}
-			<div class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger">
+			<div
+				role="alert"
+				class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger"
+			>
 				{error}
 			</div>
 		{/if}

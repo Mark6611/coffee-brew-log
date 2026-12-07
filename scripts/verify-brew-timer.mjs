@@ -340,6 +340,29 @@ const wake = (page) => page.evaluate(() => window.__wake);
 	await ctx.close();
 }
 
+// ── 4a. Return in a field mid-brew puts the keyboard away, nothing more ──
+{
+	const { ctx, page } = await open({ paused: true, bag: true });
+	const grind = page.locator('input[placeholder="e.g. 0.5.5"]');
+	await field(page, 'YIELD').fill('38');
+	await startBtn(page).click();
+	await page.clock.runFor(9_000);
+	await grind.fill('1.3');
+	await grind.press('Enter');
+	await page.waitForTimeout(300);
+	check(
+		'Return mid-brew does not save',
+		page.url().endsWith('/brews/new?bagId=' + BAG) || page.url().includes('/brews/new')
+	);
+	check('and the timer keeps running', (await state(page)) === 'running');
+	check(
+		'and the field lets go of the keyboard',
+		!(await grind.evaluate((el) => el === document.activeElement))
+	);
+	await stopBtn(page).click();
+	await ctx.close();
+}
+
 // ── 4b. Save refused (no coffee): the timer stops where Save was tapped ──
 {
 	const { ctx, page } = await open({ paused: true });
@@ -368,7 +391,14 @@ const wake = (page) => page.evaluate(() => window.__wake);
 	const { ctx, page } = await open({ paused: true, native: true, bag: true });
 	const calls = () => page.evaluate(() => window.__activity.splice(0));
 	await page.waitForTimeout(200);
-	check('no Live Activity while the timer is idle', (await calls()).length === 0);
+	// A page load ends any Live Activity left over from a web view iOS killed
+	// in the background (plugins are not reloaded then, so load() never runs).
+	const atLoad = await calls();
+	check(
+		'a page load ends any leftover Live Activity, and shows none',
+		atLoad.length >= 1 && atLoad.every((x) => x.end),
+		JSON.stringify(atLoad)
+	);
 	await startBtn(page).click();
 	await page.waitForTimeout(100);
 	let c = await calls();

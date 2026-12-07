@@ -12,6 +12,8 @@ import {
 	isNative,
 	cloudSyncIsAvailable,
 	cloudSyncPull,
+	cloudSyncPullIndex,
+	cloudSyncFetch,
 	cloudSyncPush,
 	type CloudRecord
 } from '$lib/native';
@@ -34,14 +36,21 @@ export interface MergePlan<T> {
 	toPushRemotely: CloudRecord[];
 }
 
-/** Pure: decide, per id, which side wins. Equal timestamps mean already in sync.
- *  A remote record whose json doesn't parse is skipped outright — one corrupt
- *  record must not poison the rest of its type (and we never push blind over it,
- *  since we can't know what it held). */
-export function mergeRecords<T extends Syncable>(local: T[], remote: CloudRecord[]): MergePlan<T> {
+export interface SyncPlan {
+	/** remote records that are newer (or local-missing): fetch these by id */
+	fetchIds: string[];
+	/** local records that are newer (or remote-missing) — push these up */
+	toPushRemotely: CloudRecord[];
+}
+
+/** Pure: decide, per id, which side wins, from the remote INDEX alone
+ *  ({id, updatedAt}; the json is not needed to decide). Equal timestamps mean
+ *  already in sync. A pass then fetches only `fetchIds` in full — every pass
+ *  used to download every record, inline photos included. */
+export function planSync<T extends Syncable>(local: T[], remote: CloudRecord[]): SyncPlan {
 	const localById = new Map(local.map((l) => [l.id, l]));
-	const remoteById = new Map(remote.map((r) => [r.id, r]));
-	const toWriteLocally: T[] = [];
+	const remoteIds = new Set(remote.map((r) => r.id));
+	const fetchIds: string[] = [];
 	const toPushRemotely: CloudRecord[] = [];
 
 	for (const r of remote) {
@@ -49,17 +58,13 @@ export function mergeRecords<T extends Syncable>(local: T[], remote: CloudRecord
 		const localTime = loc?.updatedAt ? Date.parse(loc.updatedAt) : -Infinity;
 		const remoteTime = Date.parse(r.updatedAt) || -Infinity;
 		if (!loc || remoteTime > localTime) {
-			try {
-				toWriteLocally.push(JSON.parse(r.json) as T);
-			} catch {
-				// corrupt remote json — skip this record, sync everything else
-			}
+			fetchIds.push(r.id);
 		} else if (localTime > remoteTime) {
 			toPushRemotely.push({ id: loc.id, updatedAt: loc.updatedAt!, json: JSON.stringify(loc) });
 		}
 	}
 	for (const loc of local) {
-		if (!remoteById.has(loc.id)) {
+		if (!remoteIds.has(loc.id)) {
 			// Records predating the updatedAt stamp get stamped INSIDE the json too,
 			// not just on the envelope — otherwise every other device pulls a record
 			// whose inner timestamp never matches the envelope and re-syncs it forever.
@@ -71,7 +76,32 @@ export function mergeRecords<T extends Syncable>(local: T[], remote: CloudRecord
 			});
 		}
 	}
-	return { toWriteLocally, toPushRemotely };
+	return { fetchIds, toPushRemotely };
+}
+
+/** Pure: the same decision against FULL remote records (json included) —
+ *  what to write locally is parsed straight from them. A remote record whose
+ *  json doesn't parse is skipped outright — one corrupt record must not poison
+ *  the rest of its type (and we never push blind over it, since we can't know
+ *  what it held). */
+export function mergeRecords<T extends Syncable>(local: T[], remote: CloudRecord[]): MergePlan<T> {
+	const { fetchIds, toPushRemotely } = planSync(local, remote);
+	const wanted = new Set(fetchIds);
+	return {
+		toWriteLocally: parseRecords<T>(remote.filter((r) => wanted.has(r.id))),
+		toPushRemotely
+	};
+}
+
+/** The rows inside full records; a json that does not parse is skipped. */
+function parseRecords<T>(records: CloudRecord[]): T[] {
+	return records.flatMap((r) => {
+		try {
+			return [JSON.parse(r.json) as T];
+		} catch {
+			return []; // corrupt remote json — skip this record, sync everything else
+		}
+	});
 }
 
 export interface SyncResult {
@@ -85,6 +115,9 @@ export interface SyncResult {
 // the Settings button) awaits the same in-flight pass instead of starting a
 // second one that would race the first's pulls against its pushes.
 let inFlight: Promise<SyncResult> | null = null;
+// Above zero while something (the erase) must not have a pass running beside
+// it: every entry point then answers "paused" instead of starting one.
+let suspended = 0;
 
 /** Run one full sync pass across both record types. Best-effort per type —
  *  one type failing doesn't block the other. A failed PULL aborts that type's
@@ -92,6 +125,7 @@ let inFlight: Promise<SyncResult> | null = null;
  *  pushing the full local set against "empty" would overwrite newer remote data. */
 export function runCloudSync(): Promise<SyncResult> {
 	if (!isNative) return Promise.resolve({ ok: false, reason: 'web', pulled: 0, pushed: 0 });
+	if (suspended > 0) return Promise.resolve({ ok: false, reason: 'paused', pulled: 0, pushed: 0 });
 	if (inFlight) return inFlight;
 	inFlight = doSync().finally(() => {
 		inFlight = null;
@@ -117,14 +151,26 @@ export function queueCloudSync(delayMs = 4000): void {
 	}, delayMs);
 }
 
-/** Stop any pending nudge and wait out an in-flight pass. Called before a wipe
- *  so a racing pass can't re-push live rows over the wipe's tombstones. */
-export async function quiesceCloudSync(): Promise<void> {
+/** Stop any pending nudge, wait out an in-flight pass, and keep any new pass
+ *  from starting until the returned `resume()` is called. The erase holds this
+ *  for its whole length: a pass running beside it could pull rows it never
+ *  tombstones, or push live copies over the tombstones it just wrote (the push
+ *  overwrites every key). Waiting once was not enough — a follow-up chained on
+ *  the running pass (queueCloudSync) started the moment it ended. Always call
+ *  resume() in a `finally`, or one failed erase leaves sync off for the session. */
+export async function suspendCloudSync(): Promise<() => void> {
+	suspended++;
 	if (queued) {
 		clearTimeout(queued);
 		queued = null;
 	}
-	if (inFlight) await inFlight.catch(() => {});
+	while (inFlight) await inFlight.catch(() => {});
+	let resumed = false;
+	return () => {
+		if (resumed) return;
+		resumed = true;
+		suspended--;
+	};
 }
 
 async function doSync(): Promise<SyncResult> {
@@ -146,15 +192,18 @@ async function doSync(): Promise<SyncResult> {
 		applySynced: (r: T) => Promise<void>
 	) {
 		let local: T[];
-		let remote: CloudRecord[];
+		let index: CloudRecord[];
 		try {
-			[local, remote] = await Promise.all([list(), cloudSyncPull(type)]);
+			[local, index] = await Promise.all([list(), cloudSyncPullIndex(type)]);
 		} catch {
 			anyFailure = true;
 			return; // pull failed — do NOT treat as empty and do NOT push
 		}
 		try {
-			const { toWriteLocally, toPushRemotely } = mergeRecords(local, remote);
+			const { fetchIds, toPushRemotely } = planSync(local, index);
+			// Only what iCloud has newer comes down in full. A failed fetch fails
+			// the type's pass before anything is pushed.
+			const toWriteLocally = parseRecords<T>(await cloudSyncFetch(type, fetchIds));
 			for (const rec of toWriteLocally) await applySynced(rec);
 			pulled += toWriteLocally.length;
 			if (toPushRemotely.length) {
@@ -181,9 +230,35 @@ async function doSync(): Promise<SyncResult> {
 	return { ok, reason: ok ? undefined : 'one or more record types failed to sync', pulled, pushed };
 }
 
+/** Pure: the rows an erase must tombstone — every row that is live on EITHER
+ *  side. Only this device's rows were not enough: a brew another device logged
+ *  that this one has not pulled yet stayed live in iCloud and came back after
+ *  the erase, and so did a local delete whose tombstone never reached iCloud.
+ *  The local copy is preferred when both exist; a remote json that does not
+ *  parse is skipped (we cannot know what it held). */
+export function wipeTargets<T extends Syncable & { deletedAt?: string }>(
+	local: T[],
+	remote: CloudRecord[]
+): T[] {
+	const out = new Map<string, T>();
+	for (const r of remote) {
+		let row: T;
+		try {
+			row = JSON.parse(r.json) as T;
+		} catch {
+			continue;
+		}
+		if (row.deletedAt) continue;
+		out.set(r.id, local.find((l) => l.id === r.id) ?? row);
+	}
+	for (const l of local) if (!l.deletedAt) out.set(l.id, l);
+	return [...out.values()];
+}
+
 /** Wipe support: tombstone every live row IN THE CLOUD (awaited, throws on
  *  failure) before local data is cleared — without this, the next sync pass
- *  would just pull everything back. Mirrors sync.pushWipeTombstones. */
+ *  would just pull everything back. Call it with sync suspended
+ *  (suspendCloudSync). Mirrors sync.pushWipeTombstones. */
 export async function pushWipeTombstonesToCloud(bags: Bag[], brews: Brew[]): Promise<void> {
 	if (!isNative) return;
 	if (!(await cloudSyncIsAvailable())) {
@@ -199,16 +274,24 @@ export async function pushWipeTombstonesToCloud(bags: Bag[], brews: Brew[]): Pro
 	}
 	const now = new Date().toISOString();
 	const toRecords = (rows: (Bag | Brew)[], schema: typeof BagSchema | typeof BrewSchema) =>
-		rows
-			.filter((r) => !r.deletedAt)
-			.flatMap((r) => {
-				const parsed = schema.safeParse({ ...r, deletedAt: now, updatedAt: now });
-				return parsed.success
-					? [{ id: parsed.data.id, updatedAt: now, json: JSON.stringify(parsed.data) }]
-					: [];
-			});
-	const bagRecords = toRecords(bags, BagSchema);
-	const brewRecords = toRecords(brews, BrewSchema);
-	if (bagRecords.length) await cloudSyncPush('Bag', bagRecords);
+		rows.flatMap((r) => {
+			// No photo on a tombstone: nobody shows a deleted row's photo, and the
+			// erase pushes every row at once, where photos made requests too big.
+			const parsed = schema.safeParse({ ...r, photo: null, deletedAt: now, updatedAt: now });
+			return parsed.success
+				? [{ id: parsed.data.id, updatedAt: now, json: JSON.stringify(parsed.data) }]
+				: [];
+		});
+	// What iCloud holds right now. A failed pull throws, and the erase fails
+	// with nothing cleared — never treat an error as an empty cloud.
+	const [remoteBags, remoteBrews] = await Promise.all([
+		cloudSyncPull('Bag'),
+		cloudSyncPull('Brew')
+	]);
+	const bagRecords = toRecords(wipeTargets<Bag>(bags, remoteBags), BagSchema);
+	const brewRecords = toRecords(wipeTargets<Brew>(brews, remoteBrews), BrewSchema);
+	// Brews first: if the bag push then fails, no brew is left pointing at a bag
+	// that is gone everywhere else.
 	if (brewRecords.length) await cloudSyncPush('Brew', brewRecords);
+	if (bagRecords.length) await cloudSyncPush('Bag', bagRecords);
 }

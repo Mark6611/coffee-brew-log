@@ -14,15 +14,15 @@
 	import LiveDot from '$lib/components/LiveDot.svelte';
 	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import { BLOG_ENABLED } from '$lib/blog/config';
-
-	type Filter = 'all' | 'espresso' | 'pour-over' | 'favorites' | 'published';
+	import { brewListUi, type BrewFilter as Filter } from '$lib/brews/listUi';
 
 	let allBrews = $state<Brew[]>([]);
 	let allBags = $state<Bag[]>([]);
 	let loading = $state(true);
 	let loadError = $state(false);
-	let filter = $state<Filter>('all');
-	let searchOpen = $state(false);
+	// Started from, and written back to, the session's list state (listUi).
+	let filter = $state<Filter>(brewListUi.filter);
+	let searchOpen = $state(brewListUi.searchOpen);
 	let searchInputEl = $state<HTMLInputElement | undefined>();
 
 	async function toggleSearch() {
@@ -42,20 +42,20 @@
 		await tick();
 		searchInputEl?.focus();
 	}
-	let searchQuery = $state('');
-
-	// Stagger the entrance only on the first reveal; after that, search/filter
-	// re-renders shouldn't replay a staggered cascade on every keystroke.
-	let firstReveal = $state(true);
+	let searchQuery = $state(brewListUi.query);
+	$effect(() => {
+		brewListUi.filter = filter;
+		brewListUi.searchOpen = searchOpen;
+		brewListUi.query = searchQuery;
+	});
 
 	async function refresh() {
 		try {
 			loadError = false;
 			[allBrews, allBags] = await Promise.all([listBrews(), listBags()]);
-			if (firstReveal) {
-				await tick();
-				firstReveal = false;
-			}
+			// A remembered Published filter whose chip is not shown any more.
+			if (filter === 'published' && (!BLOG_ENABLED || !allBrews.some((b) => b.published)))
+				filter = 'all';
 		} catch (e) {
 			console.error('brews load failed:', e);
 			loadError = true;
@@ -77,9 +77,15 @@
 
 	onMount(refresh);
 
+	// The bag's name and roaster as they are now (the card shows those) and as
+	// they were logged (a renamed or deleted bag still finds its old brews).
 	function matchesSearch(brew: Brew, q: string): boolean {
 		if (!q) return true;
-		const hay = [brew.coffeeName, brew.roaster, brew.notes].filter(Boolean).join(' ').toLowerCase();
+		const bag = bagFor(brew);
+		const hay = [bag?.name, bag?.roaster, brew.coffeeName, brew.roaster, brew.notes]
+			.filter(Boolean)
+			.join(' ')
+			.toLowerCase();
 		return hay.includes(q.toLowerCase().trim());
 	}
 
@@ -262,19 +268,30 @@
 					{filter} brews.{/if}
 			</p>
 		{:else}
-			{#each groups as group (group.dayKey)}
-				<DayHeader>{group.dayKey}</DayHeader>
-				<div class="mb-5 flex flex-col gap-3">
-					{#each group.brews as brew, i (brew.id)}
-						<div
-							in:fly={motion({ y: 8, duration: 220, delay: firstReveal ? i * 30 : 0 })}
-							out:slide={motion({ duration: 220 })}
-						>
-							<BrewCard {brew} bag={bagFor(brew)} ontogglefavorite={handleFavorite} />
-						</div>
-					{/each}
-				</div>
-			{/each}
+			<!-- A new filter or search swaps the whole list at once: keyed, the block
+			     is rebuilt, and local transitions do not run on a block being
+			     created. Without it, rows leaving a day that kept other brews slid
+			     shut while emptied days vanished and new ones popped in. The row
+			     transitions stay for single changes (an unfavourite under
+			     Favorites, a delete, a sync). -->
+			{#key `${filter}|${searchQuery.trim().toLowerCase()}`}
+				{#each groups as group (group.dayKey)}
+					<DayHeader>{group.dayKey}</DayHeader>
+					<!-- Spacing on the sliding row, not a flex gap: slide shrinks the row's
+					     own padding, but a parent's gap would snap away at the end. -->
+					<div class="mb-2">
+						{#each group.brews as brew (brew.id)}
+							<div
+								class="pb-3"
+								in:fly={motion({ y: 8, duration: 220 })}
+								out:slide={motion({ duration: 220 })}
+							>
+								<BrewCard {brew} bag={bagFor(brew)} ontogglefavorite={handleFavorite} />
+							</div>
+						{/each}
+					</div>
+				{/each}
+			{/key}
 		{/if}
 	</div>
 

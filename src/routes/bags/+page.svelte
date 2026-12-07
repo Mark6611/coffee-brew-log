@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import { motion } from '$lib/motion.svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -25,17 +25,10 @@
 	const archivedCount = $derived(bags.filter((b) => b.archived).length);
 	const activeCount = $derived(bags.length - archivedCount);
 
-	// Stagger only the first reveal; toggling archived view shouldn't replay it.
-	let firstReveal = $state(true);
-
 	async function refresh() {
 		try {
 			loadError = false;
 			[bags, brews] = await Promise.all([listBags(), listBrews()]);
-			if (firstReveal) {
-				await tick();
-				firstReveal = false;
-			}
 		} catch (e) {
 			console.error('bags load failed:', e);
 			loadError = true;
@@ -170,125 +163,132 @@
 				{showArchived ? 'No archived bags.' : 'All bags are archived.'}
 			</p>
 		{:else}
-			<div class="flex flex-col gap-3">
-				{#each visibleBags as bag, i (bag.id)}
-					{@const c = bagConsumption(bag, brews)}
-					<div
-						in:fly={motion({ y: 8, duration: 220, delay: firstReveal ? i * 30 : 0 })}
-						out:slide={motion({ duration: 220 })}
-						class="rounded-card border border-hairline bg-surface p-4 transition-transform duration-[180ms] ease-out has-[a:active]:scale-[0.985]"
-					>
-						<a
-							href={resolve('/bags/[id]', { id: bag.id })}
-							class="-m-2 mb-2 flex items-start justify-between gap-3 rounded-control p-2 transition-colors hover:bg-paper/40"
+			<!-- Active ⇄ Archived swaps the whole list at once (keyed: a block being
+			     created runs no local transitions); without it, every active bag
+			     slid shut while every archived one flew in beside them. A single
+			     delete still slides. space-y, not gap: slide shrinks the card's own
+			     margin, where a parent's gap would snap away at the end. -->
+			{#key showArchived}
+				<div class="space-y-3">
+					{#each visibleBags as bag (bag.id)}
+						{@const c = bagConsumption(bag, brews)}
+						<div
+							in:fly={motion({ y: 8, duration: 220 })}
+							out:slide={motion({ duration: 220 })}
+							class="rounded-card border border-hairline bg-surface p-4 transition-transform duration-[180ms] ease-out has-[a:active]:scale-[0.985]"
 						>
-							{#if bag.photo}
-								<img
-									src={bag.photo}
-									alt=""
-									class="h-[46px] w-[46px] shrink-0 rounded-control border border-hairline object-cover"
-								/>
-							{/if}
-							<div class="min-w-0 flex-1">
-								<div
-									class="flex flex-wrap items-center gap-2 font-display text-[calc(var(--dt-base)*22/17)] leading-[1.15] font-medium tracking-[-0.005em] text-ink"
-								>
-									{bag.name}
-									{#if bag.dialedRecipe}<DialedBadge />{/if}
-								</div>
-								{#if bag.roaster}
-									<div class="mt-0.5 text-[calc(var(--dt-base)*13/17)] text-muted">
-										{bag.roaster}
+							<a
+								href={resolve('/bags/[id]', { id: bag.id })}
+								class="-m-2 mb-2 flex items-start justify-between gap-3 rounded-control p-2 transition-colors hover:bg-paper/40"
+							>
+								{#if bag.photo}
+									<img
+										src={bag.photo}
+										alt=""
+										class="h-[46px] w-[46px] shrink-0 rounded-control border border-hairline object-cover"
+									/>
+								{/if}
+								<div class="min-w-0 flex-1">
+									<div
+										class="flex flex-wrap items-center gap-2 font-display text-[calc(var(--dt-base)*22/17)] leading-[1.15] font-medium tracking-[-0.005em] text-ink"
+									>
+										{bag.name}
+										{#if bag.dialedRecipe}<DialedBadge />{/if}
 									</div>
+									{#if bag.roaster}
+										<div class="mt-0.5 text-[calc(var(--dt-base)*13/17)] text-muted">
+											{bag.roaster}
+										</div>
+									{/if}
+								</div>
+								{#if bag.process}
+									<Badge>{bag.process}</Badge>
+								{/if}
+							</a>
+
+							<div
+								class="flex flex-wrap gap-x-3 gap-y-1 text-[calc(var(--dt-base)*12/17)] text-muted"
+							>
+								{#if bag.origin}
+									<span>
+										<OriginFlags origin={bag.origin} />{bag.origin}
+									</span>
+								{/if}
+								{#if bag.roastedAt}
+									<span class="font-mono">{formatRoastedAt(bag.roastedAt)}</span>
 								{/if}
 							</div>
-							{#if bag.process}
-								<Badge>{bag.process}</Badge>
-							{/if}
-						</a>
 
-						<div
-							class="flex flex-wrap gap-x-3 gap-y-1 text-[calc(var(--dt-base)*12/17)] text-muted"
-						>
-							{#if bag.origin}
-								<span>
-									<OriginFlags origin={bag.origin} />{bag.origin}
-								</span>
+							{#if bag.weightGrams != null}
+								<div class="mt-3 grid grid-cols-3 gap-2 border-t border-hairline pt-3">
+									<div>
+										<div
+											class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
+										>
+											USED
+										</div>
+										<div
+											class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-ink"
+										>
+											{c.used.toFixed(1)}g
+										</div>
+									</div>
+									<div>
+										<div
+											class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
+										>
+											REMAINING
+										</div>
+										<div
+											class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-copper"
+										>
+											{c.remaining != null ? Math.max(0, c.remaining).toFixed(1) + 'g' : '—'}
+										</div>
+									</div>
+									<div>
+										<div
+											class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
+										>
+											BREWS
+										</div>
+										<div
+											class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-ink"
+										>
+											{c.brewCount}
+										</div>
+									</div>
+								</div>
+								{#if c.percentUsed != null}
+									<div class="mt-3 h-1 overflow-hidden rounded-full bg-track">
+										<div
+											class="h-full bg-copper transition-all"
+											style="width: {Math.min(100, c.percentUsed)}%"
+										></div>
+									</div>
+								{/if}
+							{:else if c.brewCount > 0}
+								<div class="mt-3 border-t border-hairline pt-3">
+									<div class="text-[calc(var(--dt-base)*13/17)] text-muted">
+										{c.brewCount} brew{c.brewCount === 1 ? '' : 's'}
+										{#if c.used > 0}· {c.used.toFixed(1)}g used{/if}
+									</div>
+								</div>
 							{/if}
-							{#if bag.roastedAt}
-								<span class="font-mono">{formatRoastedAt(bag.roastedAt)}</span>
-							{/if}
-						</div>
 
-						{#if bag.weightGrams != null}
-							<div class="mt-3 grid grid-cols-3 gap-2 border-t border-hairline pt-3">
-								<div>
-									<div
-										class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
-									>
-										USED
-									</div>
-									<div
-										class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-ink"
-									>
-										{c.used.toFixed(1)}g
-									</div>
-								</div>
-								<div>
-									<div
-										class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
-									>
-										REMAINING
-									</div>
-									<div
-										class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-copper"
-									>
-										{c.remaining != null ? Math.max(0, c.remaining).toFixed(1) + 'g' : '—'}
-									</div>
-								</div>
-								<div>
-									<div
-										class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
-									>
-										BREWS
-									</div>
-									<div
-										class="mt-0.5 font-mono text-[calc(var(--dt-base)*15/17)] font-medium text-ink"
-									>
-										{c.brewCount}
-									</div>
-								</div>
+							<div class="mt-3 flex items-center justify-end gap-4">
+								<Button
+									size="regular"
+									variant="plain"
+									href={resolve('/bags/[id]/edit', { id: bag.id })}>Edit</Button
+								>
+								<Button size="regular" variant="destructive" onclick={() => handleDelete(bag)}>
+									Delete
+								</Button>
 							</div>
-							{#if c.percentUsed != null}
-								<div class="mt-3 h-1 overflow-hidden rounded-full bg-track">
-									<div
-										class="h-full bg-copper transition-all"
-										style="width: {Math.min(100, c.percentUsed)}%"
-									></div>
-								</div>
-							{/if}
-						{:else if c.brewCount > 0}
-							<div class="mt-3 border-t border-hairline pt-3">
-								<div class="text-[calc(var(--dt-base)*13/17)] text-muted">
-									{c.brewCount} brew{c.brewCount === 1 ? '' : 's'}
-									{#if c.used > 0}· {c.used.toFixed(1)}g used{/if}
-								</div>
-							</div>
-						{/if}
-
-						<div class="mt-3 flex items-center justify-end gap-4">
-							<Button
-								size="regular"
-								variant="plain"
-								href={resolve('/bags/[id]/edit', { id: bag.id })}>Edit</Button
-							>
-							<Button size="regular" variant="destructive" onclick={() => handleDelete(bag)}>
-								Delete
-							</Button>
 						</div>
-					</div>
-				{/each}
-			</div>
+					{/each}
+				</div>
+			{/key}
 		{/if}
 	</div>
 

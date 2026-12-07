@@ -21,6 +21,12 @@ const PARENT: Record<string, string> = { '/privacy': '/settings' };
  *  from, which is neither above it nor below it in the tree. */
 const SUBTASKS = new Set(['/bags/new']);
 
+/** Moves that return to where a screen was opened from, though the tree calls
+ *  them onward. Quick log (/brews/new?quick=1) is opened from a bag page (or a
+ *  shot of it) and its Cancel goes back to that bag — nothing else leads from
+ *  the brew form to a bag page. */
+const RETURNS: { from: string; to: RegExp }[] = [{ from: '/brews/new', to: /^\/bags\/[^/]+$/ }];
+
 /** The screen "‹" leads to: one segment up, unless PARENT says otherwise. */
 function parentOf(path: string): string | null {
 	if (path === '/') return null;
@@ -45,7 +51,7 @@ function isAncestor(candidate: string, of: string): boolean {
  * hierarchy (home › a list › an item › its edit form), so a move to an ANCESTOR
  * of the current screen is "back" and anything else is "forward".
  *
- * Ancestor, not merely shallower: a bag's "See all →" leads to the brew list,
+ * Ancestor, not merely shallower: going from a bag page to the brew list,
  * which is shallower but in another branch — that is a move onward, not up. Two
  * kinds of screen do not sit where the tree says: see PARENT and SUBTASKS.
  *
@@ -65,6 +71,7 @@ export function navDirection(
 	const to = norm(toPath);
 	if (SUBTASKS.has(to)) return 'forward';
 	if (SUBTASKS.has(from)) return 'back';
+	if (RETURNS.some((r) => r.from === from && r.to.test(to))) return 'back';
 	return isAncestor(to, from) ? 'back' : 'forward';
 }
 

@@ -14,7 +14,7 @@
 	import { navDirection, navMotion, shouldAnimateNav, wantsLightHaptic } from '$lib/navMotion';
 	import { theme } from '$lib/theme.svelte';
 	import { storage } from '$lib/storage.svelte';
-	import { runCloudSync } from '$lib/cloudSync';
+	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
 	import ConfirmSheet from '$lib/components/ConfirmSheet.svelte';
 	import PwaUpdatePrompt from '$lib/components/PwaUpdatePrompt.svelte';
 
@@ -36,6 +36,8 @@
 			pageEl.animate(move.keyframes, move.options);
 		}
 	});
+
+	const FOREGROUND_SYNC_GAP_MS = 60 * 1000;
 
 	onMount(() => {
 		// Applies the stored preference and starts following the OS in System
@@ -64,7 +66,14 @@
 		if (isNative) {
 			void runCloudSync();
 			onVisible = () => {
-				if (document.visibilityState === 'visible') void runCloudSync();
+				if (document.visibilityState !== 'visible') return;
+				// A pass reads an index and fetches only what changed, but coming
+				// back every few seconds (mid-brew, checking a recipe) still need
+				// not ask iCloud each time: skip when the last good pass is under a
+				// minute old. Launch, every write and Settings' Sync now run at once.
+				const last = Date.parse(localStorage.getItem(LAST_CLOUD_SYNC_KEY) ?? '');
+				if (Number.isFinite(last) && Date.now() - last < FOREGROUND_SYNC_GAP_MS) return;
+				void runCloudSync();
 			};
 			document.addEventListener('visibilitychange', onVisible);
 			document.addEventListener('click', onTap);

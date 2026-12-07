@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { FOCUS_RING } from '$lib/components/focus';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { rm } from '$lib/motion.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -13,6 +14,7 @@
 	import Chip from '$lib/components/Chip.svelte';
 	import Eyebrow from '$lib/components/Eyebrow.svelte';
 	import BalanceScale from '$lib/components/BalanceScale.svelte';
+	import ExtractionScale from '$lib/components/ExtractionScale.svelte';
 	import StarRow from '$lib/components/StarRow.svelte';
 	import PhotoInput from '$lib/components/PhotoInput.svelte';
 	import PublishToBlogSection from '$lib/components/PublishToBlogSection.svelte';
@@ -36,6 +38,7 @@
 		photo: string | null | undefined;
 		rating: number | null;
 		balance: Balance;
+		extraction: Extraction | '';
 		brewedAtLocal: string;
 		// Blog publishing — user-editable; publishedAt + bagSnapshot are derived
 		// at the repository boundary and intentionally not in the snapshot.
@@ -54,8 +57,14 @@
 	let yieldGrams = $state<number | null>(null);
 	let waterGrams = $state<number | null>(null);
 	let waterTempC = $state<number | null>(null);
-	// Espresso dial-in taste verdict — carried through edits, no UI here.
-	let extractionStash: Extraction | undefined = undefined;
+	// Espresso taste verdict (sour / balanced / bitter). Editable here: the
+	// compass and the grind sweet spot read it, so a mis-tap must be fixable
+	// without deleting and re-logging the shot.
+	let extraction = $state<Extraction | ''>('');
+	// What the brew was logged against, for a brew whose bag has since been
+	// deleted (deleteBag unlinks its brews): it stays editable without a bag.
+	let coffeeNameStash: string | undefined = undefined;
+	let roasterStash: string | undefined = undefined;
 	let brewTimeSeconds = $state<number | null>(null);
 	let brewMinutes = $state<number | null>(null);
 	let brewSecondsPart = $state<number | null>(null);
@@ -98,6 +107,7 @@
 			photo,
 			rating,
 			balance,
+			extraction,
 			brewedAtLocal,
 			published,
 			blogTitle,
@@ -126,6 +136,7 @@
 		photo: 'photo',
 		rating: 'rating',
 		balance: 'balance',
+		extraction: 'taste',
 		brewedAtLocal: 'brewed at',
 		// All three publish fields collapse to a single "blog" dirty label.
 		published: 'blog',
@@ -170,10 +181,8 @@
 		if (found.method === 'espresso') {
 			yieldGrams = found.yieldGrams;
 			brewTimeSeconds = found.brewTimeSeconds;
-			// Dial-in fields: no edit UI here (yet) — pass through untouched so
-			// an edit-save never strips them (whole-row put + upsert).
 			waterTempC = found.waterTempC ?? null;
-			extractionStash = found.extraction;
+			extraction = found.extraction ?? '';
 		} else {
 			waterGrams = found.waterGrams;
 			waterTempC = found.waterTempC ?? null;
@@ -185,6 +194,10 @@
 		photo = found.photo ?? undefined;
 		rating = found.rating ?? null;
 		balance = (found.balance ?? '') as Balance;
+		// Only a brew that has no bag now (its bag was deleted): clearing the
+		// chip on a brew that has one must still ask for a bag, not unlink it.
+		coffeeNameStash = found.bagId ? undefined : found.coffeeName;
+		roasterStash = found.bagId ? undefined : found.roaster;
 		brewedAtLocal = isoToLocal(found.brewedAt);
 		isFavorite = found.isFavorite;
 		published = found.published ?? false;
@@ -214,6 +227,7 @@
 				if (d.photo !== undefined) photo = d.photo;
 				if (d.rating !== undefined) rating = d.rating;
 				if (d.balance !== undefined) balance = d.balance;
+				if (d.extraction !== undefined) extraction = d.extraction;
 				if (d.brewedAtLocal !== undefined) brewedAtLocal = d.brewedAtLocal;
 				if (d.published !== undefined) published = d.published;
 				if (d.blogTitle !== undefined) blogTitle = d.blogTitle;
@@ -235,6 +249,16 @@
 		brewNumber = asc.findIndex((b) => b.id === brewId) + 1;
 
 		loading = false;
+
+		// "Rate this brew" / "What did it taste like?" on the brew page land at
+		// that field, not at the top of a long form.
+		const focus = page.url.searchParams.get('focus');
+		if (focus === 'rating' || focus === 'notes') {
+			await tick();
+			document
+				.getElementById(`edit-${focus}`)
+				?.scrollIntoView({ block: 'center', behavior: rm() ? 'auto' : 'smooth' });
+		}
 	});
 
 	function applyRatio(target: number) {
@@ -277,6 +301,7 @@
 		photo = orig.photo;
 		rating = orig.rating;
 		balance = orig.balance;
+		extraction = orig.extraction;
 		brewedAtLocal = orig.brewedAtLocal;
 		published = orig.published;
 		blogTitle = orig.blogTitle;
@@ -321,7 +346,10 @@
 		submitting = true;
 
 		try {
-			if (!selectedBag) throw new Error('Pick or create a bag for this brew.');
+			// A brew whose bag was deleted keeps what it was logged against; one
+			// that never had a coffee needs a bag.
+			if (!selectedBag && !(coffeeNameStash && bagId === originalSnapshot?.bagId))
+				throw new Error('Pick or create a bag for this brew.');
 
 			const totalBrewSeconds =
 				method === 'espresso'
@@ -342,9 +370,9 @@
 			const base = {
 				id: brewId,
 				brewedAt: new Date(brewedAtLocal).toISOString(),
-				bagId: selectedBag.id,
-				coffeeName: selectedBag.name,
-				roaster: selectedBag.roaster,
+				bagId: selectedBag?.id,
+				coffeeName: selectedBag ? selectedBag.name : coffeeNameStash,
+				roaster: selectedBag ? selectedBag.roaster : roasterStash,
 				doseGrams: doseGrams ?? NaN,
 				brewTimeSeconds: totalBrewSeconds,
 				grindSetting: grindSetting.trim(),
@@ -366,7 +394,7 @@
 							...base,
 							method: 'espresso' as const,
 							yieldGrams: yieldGrams ?? NaN,
-							extraction: extractionStash,
+							extraction: extraction || undefined,
 							waterTempC: waterTempC ?? undefined
 						}
 					: {
@@ -456,28 +484,38 @@
 			>
 		</div>
 
-		<!-- Reset bar when dirty -->
-		{#if dirty}
-			<div
-				class="mx-5 mb-2 flex items-center justify-between gap-3 rounded-control bg-copper-lt px-3 py-2 text-copper-dk"
-			>
-				<div class="flex items-center gap-2 text-[calc(var(--dt-base)*12.5/17)]">
-					<span class="inline-block h-1.5 w-1.5 rounded-full bg-copper" aria-hidden="true"></span>
-					<span
+		<!-- Changes bar. Always there, one line high: inserted on the first edit,
+		     it pushed every field ~43px down, so the star or segment just tapped
+		     moved out from under the finger. Clean, it says so quietly. -->
+		<div
+			class="mx-5 mb-2 flex h-9 items-center justify-between gap-3 rounded-control px-3 transition-colors {dirty
+				? 'bg-copper-lt text-copper-dk'
+				: 'bg-surface text-muted'}"
+			aria-live="polite"
+		>
+			<div class="flex min-w-0 items-center gap-2 text-[calc(var(--dt-base)*12.5/17)]">
+				{#if dirty}
+					<span class="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-copper" aria-hidden="true"
+					></span>
+					<span class="truncate"
 						><strong>{dirtyFields.length}</strong> unsaved change{dirtyFields.length === 1
 							? ''
 							: 's'} ·
 						<span class="text-copper">{dirtyFields.join(', ')}</span></span
 					>
-				</div>
-				<button
-					type="button"
-					onclick={reset}
-					class="font-mono text-eyebrow font-medium tracking-[0.1em] text-copper uppercase transition-colors hover:text-copper-dk"
-					>Reset</button
-				>
+				{:else}
+					<span class="truncate">No changes yet</span>
+				{/if}
 			</div>
-		{/if}
+			<button
+				type="button"
+				onclick={reset}
+				disabled={!dirty}
+				class="hit-44 shrink-0 font-mono text-eyebrow font-medium tracking-[0.1em] text-copper uppercase transition-colors hover:text-copper-dk {FOCUS_RING} {dirty
+					? ''
+					: 'invisible'}">Reset</button
+			>
+		</div>
 
 		<div class="space-y-5 px-5 pt-2">
 			<!-- Method -->
@@ -518,6 +556,7 @@
 						class="field-wrapper flex min-h-14 items-center gap-2 rounded-input border border-hairline bg-surface px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 					>
 						<input
+							aria-label="Dose in grams"
 							type="number"
 							bind:value={doseGrams}
 							step="0.1"
@@ -539,6 +578,7 @@
 					>
 						{#if method === 'espresso'}
 							<input
+								aria-label="Yield in grams"
 								type="number"
 								bind:value={yieldGrams}
 								step="0.1"
@@ -550,6 +590,7 @@
 							/>
 						{:else}
 							<input
+								aria-label="Water in grams"
 								type="number"
 								bind:value={waterGrams}
 								step="1"
@@ -595,44 +636,48 @@
 					GRIND · {method === 'espresso' ? 'LAGOM CASA' : 'FELLOW ODE 2'}
 				</Eyebrow>
 				<input
+					aria-label="Grind setting"
 					type="text"
 					bind:value={grindSetting}
 					autocorrect="off"
 					autocapitalize="none"
 					spellcheck="false"
 					required
-					placeholder={method === 'espresso' ? 'e.g. 1.3' : 'e.g. 5.5'}
+					placeholder={method === 'espresso' ? 'e.g. 0.5.5' : 'e.g. 4.2'}
 					class="min-h-12 w-full rounded-input border border-hairline bg-paper px-4 py-2 font-mono text-ink transition outline-none placeholder:text-muted focus:border-copper focus:ring-2 focus:ring-copper/25"
 				/>
 			</div>
 
-			<!-- Water temp (pour-over only) -->
-			{#if method === 'pour-over'}
-				<div class="relative">
-					{#if isDirty('waterTempC')}
-						<div
-							class="absolute top-1 bottom-1 -left-2 w-1 rounded-full bg-copper"
-							aria-hidden="true"
-						></div>
-					{/if}
-					<Eyebrow class="mb-2" dirty={isDirty('waterTempC')}>WATER TEMP (OPTIONAL)</Eyebrow>
+			<!-- Temperature: the water for a pour-over, the machine's for a shot -->
+			<div class="relative">
+				{#if isDirty('waterTempC')}
 					<div
-						class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
-					>
-						<input
-							type="number"
-							bind:value={waterTempC}
-							step="1"
-							min="1"
-							max="100"
-							inputmode="numeric"
-							placeholder="0"
-							class="min-w-0 flex-1 font-mono text-[max(16px,calc(var(--dt-base)*16/17))] tracking-[-0.01em] text-ink placeholder:text-muted"
-						/>
-						<span class="font-mono text-[calc(var(--dt-base)*12/17)] text-muted">°C</span>
-					</div>
+						class="absolute top-1 bottom-1 -left-2 w-1 rounded-full bg-copper"
+						aria-hidden="true"
+					></div>
+				{/if}
+				<Eyebrow class="mb-2" dirty={isDirty('waterTempC')}
+					>{method === 'espresso' ? 'TEMP (OPTIONAL)' : 'WATER TEMP (OPTIONAL)'}</Eyebrow
+				>
+				<div
+					class="field-wrapper flex min-h-12 items-center gap-2 rounded-input border border-hairline bg-paper px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
+				>
+					<input
+						aria-label={method === 'espresso'
+							? 'Brew temperature in °C'
+							: 'Water temperature in °C'}
+						type="number"
+						bind:value={waterTempC}
+						step={method === 'espresso' ? 0.5 : 1}
+						min="1"
+						max="100"
+						inputmode={method === 'espresso' ? 'decimal' : 'numeric'}
+						placeholder="0"
+						class="min-w-0 flex-1 font-mono text-[max(16px,calc(var(--dt-base)*16/17))] tracking-[-0.01em] text-ink placeholder:text-muted"
+					/>
+					<span class="font-mono text-[calc(var(--dt-base)*12/17)] text-muted">°C</span>
 				</div>
-			{/if}
+			</div>
 
 			<!-- Brew time -->
 			<div class="relative">
@@ -643,13 +688,14 @@
 					></div>
 				{/if}
 				<Eyebrow class="mb-2" dirty={isDirty('brewTimeSeconds', 'brewMinutes', 'brewSecondsPart')}
-					>BREW TIME</Eyebrow
+					>{method === 'espresso' ? 'SHOT TIME' : 'BREW TIME'}</Eyebrow
 				>
 				{#if method === 'espresso'}
 					<div
 						class="field-wrapper flex min-h-14 items-center gap-2 rounded-input border border-hairline bg-surface px-4 py-2 transition focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25"
 					>
 						<input
+							aria-label="Shot time in seconds"
 							type="number"
 							bind:value={brewTimeSeconds}
 							step="1"
@@ -670,6 +716,7 @@
 								MIN
 							</div>
 							<input
+								aria-label="Brew time, minutes"
 								type="number"
 								bind:value={brewMinutes}
 								step="1"
@@ -686,6 +733,7 @@
 								SEC
 							</div>
 							<input
+								aria-label="Brew time, seconds"
 								type="number"
 								bind:value={brewSecondsPart}
 								step="1"
@@ -706,6 +754,23 @@
 					</div>
 				{/if}
 			</div>
+
+			<!-- Taste (espresso): the dial-in verdict the compass reads -->
+			{#if method === 'espresso'}
+				<div class="relative">
+					{#if isDirty('extraction')}
+						<div
+							class="absolute top-1 bottom-1 -left-2 w-1 rounded-full bg-copper"
+							aria-hidden="true"
+						></div>
+					{/if}
+					<Eyebrow class="mb-2" dirty={isDirty('extraction')}>TASTE</Eyebrow>
+					<ExtractionScale
+						value={extraction || undefined}
+						oninput={(v) => (extraction = extraction === v ? '' : v)}
+					/>
+				</div>
+			{/if}
 
 			<!-- Balance -->
 			<div class="relative">
@@ -728,7 +793,7 @@
 			</div>
 
 			<!-- Rating -->
-			<div class="relative">
+			<div class="relative scroll-mt-24" id="edit-rating">
 				{#if isDirty('rating')}
 					<div
 						class="absolute top-1 bottom-1 -left-2 w-1 rounded-full bg-copper"
@@ -762,6 +827,7 @@
 				{/if}
 				<Eyebrow class="mb-2" dirty={isDirty('brewedAtLocal')}>BREWED AT</Eyebrow>
 				<input
+					aria-label="Brewed at"
 					type="datetime-local"
 					bind:value={brewedAtLocal}
 					required
@@ -770,7 +836,7 @@
 			</div>
 
 			<!-- Notes -->
-			<div class="relative">
+			<div class="relative scroll-mt-24" id="edit-notes">
 				{#if isDirty('notes')}
 					<div
 						class="absolute top-1 bottom-1 -left-2 w-1 rounded-full bg-copper"
@@ -779,6 +845,7 @@
 				{/if}
 				<Eyebrow class="mb-2" dirty={isDirty('notes')}>NOTES</Eyebrow>
 				<textarea
+					aria-label="Notes"
 					bind:value={notes}
 					rows="3"
 					placeholder="Stone fruit, jasmine on cool-down…"
@@ -811,7 +878,10 @@
 			{/if}
 
 			{#if error}
-				<div class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger">
+				<div
+					role="alert"
+					class="rounded-input border border-danger/20 bg-danger/8 p-3 text-sm text-danger"
+				>
 					{error}
 				</div>
 			{/if}

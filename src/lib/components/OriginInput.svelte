@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { fade } from 'svelte/transition';
+	import { untrack } from 'svelte';
+	import { fade, slide } from 'svelte/transition';
 	import { motion } from '$lib/motion.svelte';
 	import {
 		resolveOrigins,
@@ -15,7 +16,9 @@
 	// Flags in the input adornment are debounced so they don't flicker "no match"
 	// mid-word while typing. Chip active-state is derived straight from `value`
 	// (instant) — a tap should light up immediately.
-	let resolved = $state<ResolvedOrigin[]>([]);
+	// Seeded at once, not after the first effect: an origin that is already set
+	// (the bag edit form) must not slide its flags in as the page opens.
+	let resolved = $state<ResolvedOrigin[]>(untrack(() => (value ? resolveOrigins(value) : [])));
 	let firstRun = true;
 
 	$effect(() => {
@@ -54,15 +57,18 @@
 		: 'border-hairline focus-within:border-copper focus-within:ring-2 focus-within:ring-copper/25'}"
 >
 	{#if resolved.length}
+		<!-- Slides open sideways: the block takes ~45px of the row, so a fade
+		     (opacity only) left the typed text and caret to jump after it. -->
 		<div
-			class="flex h-full items-center gap-0.5 border-r border-hairline px-3"
-			transition:fade={motion({ duration: 180 })}
+			class="flex h-full shrink-0 items-center gap-0.5 overflow-hidden border-r border-hairline px-3 whitespace-nowrap"
+			transition:slide={{ ...motion({ duration: 180 }), axis: 'x' }}
 		>
 			{#each resolved as f (f.code)}<OriginFlag code={f.code} country={f.country} />{/each}
 		</div>
 	{/if}
 	<input
 		type="text"
+		aria-label="Origin"
 		bind:value
 		placeholder="e.g. Ethiopia, or Brazil + Ethiopia"
 		autocapitalize="words"
@@ -73,12 +79,12 @@
 	{#if blend}
 		<span
 			class="mr-2.5 rounded-full bg-copper-lt px-2 py-1 font-mono text-eyebrow font-medium tracking-[0.12em] text-copper-dk uppercase"
-			transition:fade={motion({ duration: 180 })}>Blend</span
+			in:fade={motion({ duration: 180 })}>Blend</span
 		>
 	{:else if resolved.length === 1}
 		<span
 			class="pr-4 font-mono text-[calc(var(--dt-base)*12/17)] font-medium tracking-[0.14em] text-copper"
-			transition:fade={motion({ duration: 180 })}>{resolved[0].code}</span
+			in:fade={motion({ duration: 180 })}>{resolved[0].code}</span
 		>
 	{/if}
 </div>

@@ -82,6 +82,17 @@ describe('groupBrewsByDay', () => {
 		expect(groupBrewsByDay(brews, now)).toHaveLength(2);
 	});
 
+	it('keeps the same day in different years apart, and says the year', () => {
+		const brews = [
+			pourOver({ brewedAt: '2026-04-20T12:00:00.000Z' }),
+			pourOver({ brewedAt: '2025-04-20T12:00:00.000Z' })
+		];
+		const groups = groupBrewsByDay(brews, now);
+		expect(groups).toHaveLength(2);
+		expect(groups[0].dayKey).toBe('APR 20');
+		expect(groups[1].dayKey).toBe('APR 20, 2025');
+	});
+
 	it('labels a brew at "now" with a TODAY key', () => {
 		const groups = groupBrewsByDay([pourOver({ brewedAt: now.toISOString() })], now);
 		expect(groups[0].dayKey).toContain('TODAY');

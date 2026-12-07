@@ -5,6 +5,7 @@
 	import { BagSchema, BrewSchema } from '$lib/db/types';
 	import { listBags, listBrews, bulkImport, wipeAllData } from '$lib/db/repository';
 	import { isNative, saveBackupFile } from '$lib/native';
+	import LoadFailed from '$lib/components/LoadFailed.svelte';
 	import { cloudSyncIsAvailable } from '$lib/native';
 	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
 	import Button from '$lib/components/Button.svelte';
@@ -28,7 +29,8 @@
 		cloudSyncing = true;
 		cloudError = null;
 		const result = await runCloudSync();
-		if (!result.ok) cloudError = result.reason ?? 'Sync failed.';
+		// 'paused' is an erase holding sync off, not a failure to show in red.
+		if (!result.ok && result.reason !== 'paused') cloudError = result.reason ?? 'Sync failed.';
 		cloudLastSyncAt = localStorage.getItem(LAST_CLOUD_SYNC_KEY);
 		await loadCounts();
 		cloudSyncing = false;
@@ -64,11 +66,21 @@
 		return `${d}d ago`;
 	}
 
+	let loadError = $state(false);
+	// A failed read (IndexedDB lost after a long suspension) must not leave the
+	// page blank with Backup and Erase out of reach: LoadFailed, with a retry.
 	async function loadCounts() {
-		const [brews, bags] = await Promise.all([listBrews(), listBags()]);
-		brewCount = brews.length;
-		bagCount = bags.length;
-		loading = false;
+		try {
+			const [brews, bags] = await Promise.all([listBrews(), listBags()]);
+			brewCount = brews.length;
+			bagCount = bags.length;
+			loadError = false;
+		} catch (e) {
+			console.error('settings load failed:', e);
+			loadError = true;
+		} finally {
+			loading = false;
+		}
 	}
 
 	// Asked on arrival AND whenever the app comes back to the front or a sync
@@ -154,12 +166,12 @@
 		wiping = true;
 		try {
 			await wipeAllData();
-			message = 'All data wiped.';
+			message = 'All data erased.';
 			error = null;
 		} catch (e) {
 			// wipeAllData awaits the iCloud tombstones on native and throws if they
 			// don't land — don't claim success for a wipe that didn't reach iCloud.
-			error = e instanceof Error ? `Couldn’t wipe — ${e.message}` : 'Wipe failed.';
+			error = e instanceof Error ? `Couldn’t erase — ${e.message}` : 'Erase failed.';
 			message = null;
 		} finally {
 			wiping = false;
@@ -283,7 +295,9 @@
 		</p>
 	</div>
 
-	{#if !loading}
+	{#if loadError}
+		<LoadFailed noun="data" onretry={loadCounts} />
+	{:else if !loading}
 		<div class="mt-6 space-y-5 px-5">
 			<!-- Appearance — replaces the floating theme-cycle button that used to
 			     occupy the top-right of every screen (and cost each header a pe-16
@@ -337,7 +351,7 @@
 									{:else if cloudError}
 										<span class="text-danger">{cloudError}</span>
 									{:else}
-										Synced {timeAgo(cloudLastSyncAt)}
+										{cloudLastSyncAt ? `Synced ${timeAgo(cloudLastSyncAt)}` : 'Not synced yet'}
 									{/if}
 								</div>
 								<p class="mt-1 text-[calc(var(--dt-base)*11/17)] leading-[1.4] text-muted">
@@ -348,7 +362,7 @@
 								size="regular"
 								variant="bordered"
 								onclick={handleCloudSyncNow}
-								disabled={cloudSyncing || cloudAvailable === false}
+								disabled={cloudSyncing || wiping || cloudAvailable === false}
 							>
 								<svg
 									width="12"
@@ -472,6 +486,7 @@
 
 			{#if message}
 				<div
+					role="status"
 					class="rounded-input bg-success/10 px-3 py-3 text-[calc(var(--dt-base)*13/17)] text-success"
 				>
 					{message}
@@ -479,6 +494,7 @@
 			{/if}
 			{#if error}
 				<div
+					role="alert"
 					class="rounded-input border border-danger/20 bg-danger/8 p-3 text-[calc(var(--dt-base)*13/17)] text-danger"
 				>
 					{error}
@@ -513,7 +529,7 @@
 						{#if wiping}
 							Erasing…
 						{:else}
-							Wipe all data
+							Erase all data
 						{/if}
 					</Button>
 				</div>

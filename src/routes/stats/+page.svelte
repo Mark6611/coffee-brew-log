@@ -53,7 +53,13 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		void load();
+		// A sync that brings in changes refreshes the figures, as the brew list does.
+		const onSynced = () => void load();
+		window.addEventListener('brewlog:synced', onSynced);
+		return () => window.removeEventListener('brewlog:synced', onSynced);
+	});
 
 	const totalAll = $derived(allBrews.length);
 	const weekly = $derived(brewsByWeek(filtered, 12));

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeRecords } from './cloudSync';
+import { mergeRecords, planSync, wipeTargets } from './cloudSync';
 import type { CloudRecord } from './native';
 
 // The LWW merge is the whole correctness story of iCloud sync — the Swift side
@@ -90,5 +90,83 @@ describe('mergeRecords (last-write-wins)', () => {
 		const plan = mergeRecords(local, remote);
 		expect(plan.toWriteLocally).toHaveLength(0);
 		expect(plan.toPushRemotely).toHaveLength(1); // local wins, pushes over it
+	});
+});
+
+describe('wipeTargets (what an erase tombstones)', () => {
+	type R = { id: string; updatedAt?: string; deletedAt?: string; name?: string };
+	it('takes rows live on either side, the local copy when both exist', () => {
+		const local: R[] = [
+			{ id: 'both', updatedAt: '2026-07-01T00:00:00.000Z', name: 'local' },
+			{ id: 'localOnly', updatedAt: '2026-07-01T00:00:00.000Z' }
+		];
+		const remote = [
+			rec('both', '2026-07-01T00:00:00.000Z', { name: 'remote' }),
+			rec('remoteOnly', '2026-07-01T00:00:00.000Z')
+		];
+		const out = wipeTargets(local, remote);
+		expect(out.map((r) => r.id).sort()).toEqual(['both', 'localOnly', 'remoteOnly']);
+		expect(out.find((r) => r.id === 'both')?.name).toBe('local');
+	});
+
+	it('re-tombstones a local delete whose tombstone never reached iCloud', () => {
+		const local: R[] = [
+			{ id: 'a', updatedAt: '2026-07-02T00:00:00.000Z', deletedAt: '2026-07-02T00:00:00.000Z' }
+		];
+		const remote = [rec('a', '2026-07-01T00:00:00.000Z')];
+		expect(wipeTargets(local, remote).map((r) => r.id)).toEqual(['a']);
+	});
+
+	it('leaves rows already deleted on both sides, and skips corrupt remote json', () => {
+		const t = '2026-07-01T00:00:00.000Z';
+		const local: R[] = [{ id: 'gone', updatedAt: t, deletedAt: t }];
+		const remote = [rec('gone', t, { deletedAt: t }), { id: 'bad', updatedAt: t, json: '{oops' }];
+		expect(wipeTargets(local, remote)).toEqual([]);
+	});
+});
+
+describe('planSync (from the remote index alone)', () => {
+	const idx = (id: string, updatedAt: string): CloudRecord => ({ id, updatedAt, json: '' });
+
+	it('fetches only what iCloud has newer or this device lacks', () => {
+		const local: Row[] = [
+			{ id: 'same', updatedAt: '2026-07-01T00:00:00.000Z' },
+			{ id: 'older', updatedAt: '2026-07-01T00:00:00.000Z' },
+			{ id: 'newer', updatedAt: '2026-07-03T00:00:00.000Z' }
+		];
+		const index = [
+			idx('same', '2026-07-01T00:00:00.000Z'),
+			idx('older', '2026-07-02T00:00:00.000Z'),
+			idx('newer', '2026-07-02T00:00:00.000Z'),
+			idx('remoteOnly', '2026-07-01T00:00:00.000Z')
+		];
+		const plan = planSync(local, index);
+		expect(plan.fetchIds.sort()).toEqual(['older', 'remoteOnly']);
+		expect(plan.toPushRemotely.map((r) => r.id)).toEqual(['newer']);
+	});
+
+	it('pushes local-only rows, stamped inside the json too', () => {
+		const plan = planSync([{ id: 'legacy', name: 'no stamp' } as Row], []);
+		expect(plan.fetchIds).toEqual([]);
+		expect(JSON.parse(plan.toPushRemotely[0].json).updatedAt).toBe(
+			plan.toPushRemotely[0].updatedAt
+		);
+	});
+
+	it('agrees with mergeRecords on every decision', () => {
+		const local: Row[] = [
+			{ id: 'a', updatedAt: '2026-07-01T00:00:00.000Z' },
+			{ id: 'b', updatedAt: '2026-07-05T00:00:00.000Z' },
+			{ id: 'c', updatedAt: '2026-07-02T00:00:00.000Z' }
+		];
+		const remote = [
+			rec('a', '2026-07-02T00:00:00.000Z', { name: 'x' }),
+			rec('b', '2026-07-01T00:00:00.000Z'),
+			rec('d', '2026-07-01T00:00:00.000Z')
+		];
+		const plan = planSync(local, remote);
+		const merged = mergeRecords(local, remote);
+		expect(merged.toWriteLocally.map((r) => r.id).sort()).toEqual(plan.fetchIds.sort());
+		expect(merged.toPushRemotely).toEqual(plan.toPushRemotely);
 	});
 });

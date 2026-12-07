@@ -13,6 +13,9 @@
 	import Button from './Button.svelte';
 	import Chip from './Chip.svelte';
 	import Eyebrow from './Eyebrow.svelte';
+	import { tick } from 'svelte';
+	import { slide } from 'svelte/transition';
+	import { motion, rm } from '$lib/motion.svelte';
 
 	// Reads a bag's label photo and fills the form from it — native only, where
 	// LabelScanPlugin.swift supplies the text. On the web this renders nothing and
@@ -49,11 +52,42 @@
 				status: 'read';
 				read: LabelRead;
 				filled: (keyof LabelFields)[];
+				/** What the scan wrote into each filled field. */
+				put: Partial<LabelFields>;
+				/** What each filled field held before (all empty, by the rules). */
 				undo: Partial<LabelFields>;
 				named?: string;
+				/** The scan found nothing for an empty field: the form had it all. */
+				nothingNew: boolean;
+				/** Undo was used: say so, not "nothing to add". */
+				undone?: boolean;
+				/** …and it left fields the person had corrected. */
+				keptEdits?: boolean;
 		  };
 
 	let scan = $state<Scan | null>(null);
+	let cardEl = $state<HTMLElement | null>(null);
+
+	// The card arrives and leaves with a slide. In between its content changes
+	// size — one line of "Reading the label…" becomes the full card, a picked
+	// name takes its row of chips away — and the fields below moved by that much
+	// at once. Every change between two shown states goes through here, which
+	// animates the card's height from what it was to what it is (overflow is
+	// hidden on the card). Reduce Motion: no animation.
+	async function morph(next: Scan) {
+		const el = cardEl;
+		const from = el?.isConnected ? el.offsetHeight : null;
+		scan = next;
+		if (!el || from == null || rm()) return;
+		await tick();
+		if (!el.isConnected) return;
+		const to = el.offsetHeight;
+		if (Math.abs(to - from) < 1) return;
+		el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+			duration: 200,
+			easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)'
+		});
+	}
 	// Bumped by every new scan and by removing the photo, so a slow reading of a
 	// photo that is no longer the bag's cannot land on the form.
 	let run = 0;
@@ -86,7 +120,7 @@
 			monthFirst: /-US$/i.test(navigator.language)
 		});
 		if (isEmptyRead(read)) {
-			scan = { status: 'nothing' };
+			void morph({ status: 'nothing' });
 			return;
 		}
 		const before = current();
@@ -95,7 +129,7 @@
 		const undo: Partial<LabelFields> = {};
 		for (const key of filled) Object.assign(undo, { [key]: before[key] });
 		apply(patch);
-		scan = { status: 'read', read, filled, undo };
+		void morph({ status: 'read', read, filled, put: patch, undo, nothingNew: filled.length === 0 });
 	}
 
 	/** The photo was removed: the reading belonged to it. What it filled stays. */
@@ -104,25 +138,53 @@
 		scan = null;
 	}
 
+	// Picking a name removes the row of names, which moves Undo up to where the
+	// finger is. A second tap that lands there within this long is the same
+	// gesture, not a request to undo everything.
+	const TAP_GUARD_MS = 300;
+	let namedAt = 0;
+
 	function useName(text: string) {
 		if (scan?.status !== 'read') return;
 		setName(text);
-		scan = { ...scan, named: text };
+		namedAt = Date.now();
+		void morph({ ...scan, named: text, undone: false });
 	}
 
 	function undoScan() {
 		if (scan?.status !== 'read') return;
-		apply(scan.undo);
-		// Only take the name back if it is still the one this card put there.
-		if (scan.named !== undefined) {
-			if (name === scan.named) setName('');
+		if (Date.now() - namedAt < TAP_GUARD_MS) return;
+		// Take back only what still holds what the scan put there: a field the
+		// person corrected since ("Sey" → "Sey Coffee") is theirs now.
+		const now = current();
+		const back: Partial<LabelFields> = {};
+		for (const key of scan.filled) {
+			if (now[key] === scan.put[key]) Object.assign(back, { [key]: scan.undo[key] });
 		}
-		scan = { status: 'read', read: scan.read, filled: [], undo: {} };
+		apply(back);
+		// The same rule for the name: only while it is still the one picked here.
+		const keptName = scan.named !== undefined && name !== scan.named;
+		if (scan.named !== undefined && !keptName) setName('');
+		const keptEdits = Object.keys(back).length < scan.filled.length || keptName;
+		void morph({
+			status: 'read',
+			read: scan.read,
+			filled: [],
+			put: {},
+			undo: {},
+			nothingNew: false,
+			undone: true,
+			keptEdits
+		});
 	}
 
-	const filledNames = $derived(
-		scan?.status === 'read' ? scan.filled.map((k) => LABEL_FIELD_NAMES[k]) : []
-	);
+	const filledNames = $derived.by(() => {
+		if (scan?.status !== 'read') return [];
+		const names: string[] = scan.filled.map((k) => LABEL_FIELD_NAMES[k]);
+		// A name picked from the card is filled from the label too.
+		if (scan.named !== undefined && name === scan.named) names.unshift('Name');
+		return names;
+	});
 	const canUndo = $derived(
 		scan?.status === 'read' ? scan.filled.length > 0 || scan.named !== undefined : false
 	);
@@ -132,11 +194,17 @@
 </script>
 
 {#if scan}
+	<!-- The card slides in (as "Reading the label…") and slides away when
+	     dismissed or its photo is removed, so the fields below glide instead of
+	     jumping under the thumb. The change from "Reading…" to the result is the
+	     same element and is not animated. Reduce Motion: no slide (motion()). -->
 	<div
+		bind:this={cardEl}
 		data-label-scan={scan.status}
-		class="mt-3 rounded-card border border-copper/30 bg-copper-lt px-4 py-3"
+		class="mt-3 overflow-hidden rounded-card border border-copper/30 bg-copper-lt px-4 py-3"
 		role="status"
 		aria-live="polite"
+		transition:slide={motion({ duration: 200 })}
 	>
 		{#if scan.status === 'reading'}
 			<p class="font-mono text-[calc(var(--dt-base)*12/17)] tracking-[0.04em] text-ink-70">
@@ -161,7 +229,11 @@
 				<p class="mt-1 text-[calc(var(--dt-base)*13/17)] text-ink-70">
 					Check them below. A camera can misread small print.
 				</p>
-			{:else if offerNames.length === 0}
+			{:else if scan.undone}
+				<p class="mt-1 text-[calc(var(--dt-base)*15/17)] text-ink">
+					{scan.keptEdits ? 'Undone. What you changed by hand is kept.' : 'Undone.'}
+				</p>
+			{:else if offerNames.length === 0 && scan.nothingNew}
 				<p class="mt-1 text-[calc(var(--dt-base)*15/17)] text-ink">
 					Nothing to add. The form already has what the label says.
 				</p>

@@ -180,9 +180,12 @@
 			class="mt-2 flex items-center gap-2 font-mono text-eyebrow font-medium tracking-[0.14em] uppercase"
 			style="color: {tone}"
 		>
+			<!-- Pulses only on the hero (home's last brew, the bag in use). In the
+			     history every brew of an old bag pulsed in unison for ever, about
+			     something no one can act on any more. -->
 			<span
 				class="inline-block h-[5px] w-[5px] rounded-full"
-				class:freshness-pulse={stale}
+				class:freshness-pulse={stale && hero}
 				style="background: currentColor"
 				aria-hidden="true"
 			></span>

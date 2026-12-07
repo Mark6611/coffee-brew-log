@@ -248,7 +248,16 @@
 			clearSelection();
 			return;
 		}
-		if (!isOpen) return;
+		if (!isOpen) {
+			// After Escape the list is shut but the field keeps focus. Down or
+			// Enter opens it again — and Enter must not fall through to the form,
+			// which would submit the whole brew.
+			if (e.key === 'ArrowDown' || e.key === 'Enter') {
+				e.preventDefault();
+				isOpen = true;
+			}
+			return;
+		}
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			if (totalRows === 0) return;
@@ -370,6 +379,7 @@
 					bind:this={inputEl}
 					bind:value={query}
 					onfocus={() => (isOpen = true)}
+					oninput={() => (isOpen = true)}
 					onblur={() => setTimeout(() => (isOpen = false), 150)}
 					onkeydown={handleKeydown}
 					placeholder="Search or add a coffee…"
@@ -378,9 +388,15 @@
 					spellcheck="false"
 					class="-my-2 min-w-0 flex-1 self-stretch bg-transparent py-2 text-ink outline-none placeholder:text-muted"
 					role="combobox"
+					aria-label="Coffee"
 					aria-expanded={isOpen}
 					aria-controls="bag-listbox"
 					aria-autocomplete="list"
+					aria-activedescendant={isOpen
+						? highlightedIndex < filtered.length
+							? `bag-opt-${highlightedIndex}`
+							: 'bag-opt-new'
+						: undefined}
 				/>
 				{#if hasQuery}
 					<span class="font-mono text-eyebrow font-medium tracking-[0.14em] text-muted uppercase"
@@ -446,6 +462,7 @@
 									? 'opacity-50'
 									: ''}"
 								role="option"
+								id="bag-opt-{i}"
 								aria-selected={highlightedIndex === i}
 							>
 								<BagRow {bag} remaining={c.remaining} />
@@ -465,6 +482,7 @@
 							? 'bg-paper'
 							: 'hover:bg-paper/60'}"
 						role="option"
+						id="bag-opt-new"
 						aria-selected={highlightedIndex === filtered.length}
 					>
 						<div class="flex items-center gap-3">
