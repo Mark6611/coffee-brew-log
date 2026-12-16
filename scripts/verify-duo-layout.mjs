@@ -1376,6 +1376,194 @@ try {
 			);
 		}
 	}
+	// ── Status-column rail (StatusRail, $lib/statusRail) ─────────────────────
+	// On the Duo, the app's sections (All brews, Bags, Stats, Settings) live in the
+	// status column the way
+	// Teams' tab bar does: INSIDE the right inset — the one thing allowed there —
+	// centred in it, low (the right thumb), clear of the clock, battery and camera
+	// above, with 44pt targets, the section you are in marked, gone on the forms,
+	// under every sheet, and Home without the list it replaces. Where the column is
+	// not on the right, or there is none, there is no rail and Home keeps all four.
+	console.log('── status-column rail');
+	// The status items end ~150pt down the column (the user's Duo screenshots of
+	// this app and of Teams, 2026-12-16); the pill must start below that.
+	const STATUS_CLEAR = 180;
+	const railBox = () => {
+		const nav = document.querySelector('[data-status-rail]');
+		if (!nav) return null;
+		const r = nav.firstElementChild.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return {
+			pill: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+			links: [...nav.querySelectorAll('a')].map((a) => ({
+				label: a.getAttribute('aria-label'),
+				current: a.getAttribute('aria-current'),
+				w: a.getBoundingClientRect().width,
+				h: a.getBoundingClientRect().height
+			})),
+			onTop: nav.contains(hit)
+		};
+	};
+	// Home's section rows: links in the page column that end in a section's path.
+	const homeRows = () =>
+		[...document.querySelectorAll('.mx-auto.max-w-2xl a')]
+			.map((a) => a.getAttribute('href'))
+			.filter((h) => /\/(brews|bags|stats|settings)$/.test(h ?? ''));
+	const fabBox = () => {
+		const f = document.querySelector('a.fixed[class*="h-[60px]"]');
+		if (!f) return null;
+		const b = f.getBoundingClientRect();
+		return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+	};
+	const DUO_RIGHT = { top: 0, right: 84, bottom: 34, left: 0 };
+	const RAIL_CASES = [
+		{ name: 'duo-outer', w: 466, h: 678, foldable: true, inset: DUO_RIGHT, rail: true },
+		{ name: 'duo-inner', w: 951, h: 669, foldable: true, inset: DUO_RIGHT, rail: true },
+		{
+			name: 'duo-outer-top',
+			w: 466,
+			h: 678,
+			foldable: true,
+			inset: { top: 82, right: 0, bottom: 34, left: 0 },
+			rail: false
+		},
+		{ name: 'wide-no-hinge', w: 951, h: 669, foldable: false, inset: DUO_RIGHT, rail: false },
+		{
+			name: 'iphone-393',
+			w: 393,
+			h: 852,
+			foldable: false,
+			inset: { top: 0, right: 0, bottom: 0, left: 0 },
+			rail: false
+		}
+	];
+	const SECTIONS = [
+		['/', null],
+		['/brews', 'All brews'],
+		[`/brews/${BREW1}`, 'All brews'],
+		['/bags', 'Bags'],
+		[`/bags/${BAG1}`, 'Bags'],
+		['/stats', 'Stats'],
+		['/settings', 'Settings'],
+		['/privacy', 'Settings']
+	];
+	const FORMS = [
+		'/brews/new',
+		SPLIT_ROUTE,
+		`/brews/${BREW1}/edit`,
+		'/bags/new',
+		`/bags/${BAG1}/edit`
+	];
+	for (const c of RAIL_CASES) {
+		insets = c.inset;
+		const page = contexts[c.foldable];
+		await page.setViewportSize({ width: c.w, height: c.h });
+		const where = `rail ${c.name}`;
+		await gotoRendered(page, '/');
+		const home = await page.evaluate(railBox);
+		const rows = await page.evaluate(homeRows);
+		if (!c.rail) {
+			if (home) fail(where, 'a rail where the status column is not on the right');
+			if (rows.length !== 4)
+				fail(where, `Home has ${rows.length} section rows, want all 4 with no rail`);
+			console.log(`   ${c.name.padEnd(15)} no rail, Home keeps its ${rows.length} rows`);
+			continue;
+		}
+		if (!home) {
+			fail(where, 'no rail on Home');
+			continue;
+		}
+		if (rows.length !== 0)
+			fail(where, `Home rows ${JSON.stringify(rows)}, want none beside the rail`);
+		const p = home.pill;
+		const colLeft = c.w - c.inset.right;
+		if (p.left < colLeft - 0.5 || p.right > c.w + 0.5)
+			fail(where, `pill ${p.left}–${p.right} outside the status column ${colLeft}–${c.w}`);
+		if (Math.abs((p.left + p.right) / 2 - (colLeft + c.w) / 2) > 0.5)
+			fail(where, `pill centred at ${(p.left + p.right) / 2}, want ${(colLeft + c.w) / 2}`);
+		if (Math.abs(c.h - p.bottom - (c.inset.bottom + 8)) > 0.5)
+			fail(where, `pill ${c.h - p.bottom}px from the bottom, want ${c.inset.bottom + 8}`);
+		if (p.top < STATUS_CLEAR)
+			fail(where, `pill starts at ${p.top}, among the status items (want ≥ ${STATUS_CLEAR})`);
+		const labels = home.links.map((l) => l.label).join(', ');
+		if (labels !== 'All brews, Bags, Stats, Settings') fail(where, `rail holds ${labels}`);
+		for (const l of home.links)
+			if (l.w < 43.5 || l.h < 43.5) fail(where, `${l.label} is ${l.w}×${l.h}, want 44pt`);
+		if (!home.onTop) fail(where, 'something is drawn over the rail');
+		await page.screenshot({ path: join(OUT, `rail-${c.name}--home.png`) });
+		for (const [route, want] of SECTIONS) {
+			await gotoRendered(page, route);
+			const r = await page.evaluate(railBox);
+			if (!r) {
+				fail(`${where} ${route}`, 'no rail');
+				continue;
+			}
+			const cur = r.links.filter((l) => l.current === 'page').map((l) => l.label);
+			if (JSON.stringify(cur) !== JSON.stringify(want ? [want] : []))
+				fail(`${where} ${route}`, `marked ${JSON.stringify(cur)}, want ${want ?? 'none'}`);
+			if (Math.abs(r.pill.top - p.top) > 0.5 || Math.abs(r.pill.left - p.left) > 0.5)
+				fail(
+					`${where} ${route}`,
+					`pill at ${r.pill.left},${r.pill.top}, on Home ${p.left},${p.top}`
+				);
+			const f = await page.evaluate(fabBox);
+			const apart = (a, b) =>
+				a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+			if (f && !apart(f, r.pill)) fail(`${where} ${route}`, 'the + button overlaps the rail');
+		}
+		await gotoRendered(page, '/bags');
+		await page.screenshot({ path: join(OUT, `rail-${c.name}--bags.png`) });
+		// Dark theme — the owner's: the section you are in steps up to the lighter
+		// copper (copper-dk on the dark glass was the dimmest icon of the three).
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await page.waitForTimeout(250);
+		const dark = await page.evaluate(() => {
+			const cur = document.querySelector('[data-status-rail] a[aria-current="page"]');
+			const probe = document.createElement('span');
+			probe.className = 'text-copper';
+			document.body.append(probe);
+			const want = getComputedStyle(probe).color;
+			probe.remove();
+			return {
+				theme: document.documentElement.dataset.theme,
+				got: cur ? getComputedStyle(cur).color : null,
+				want
+			};
+		});
+		if (dark.theme !== 'dark') fail(where, `theme "${dark.theme}" under a dark system scheme`);
+		else if (dark.got !== dark.want)
+			fail(where, `current section drawn ${dark.got} in dark, want copper ${dark.want}`);
+		await page.screenshot({ path: join(OUT, `rail-${c.name}--bags-dark.png`) });
+		await page.emulateMedia({ colorScheme: 'light' });
+		await page.waitForTimeout(250);
+		for (const route of FORMS) {
+			await gotoRendered(page, route);
+			if (await page.evaluate(railBox)) fail(`${where} ${route}`, 'rail showing on a form');
+		}
+		// Under the confirm sheet's scrim, like every other control.
+		await gotoRendered(page, `/brews/${BREW1}`);
+		await page
+			.getByRole('button', { name: /delete/i })
+			.first()
+			.click();
+		const dlg = page.locator('[role="alertdialog"]');
+		await dlg.waitFor({ state: 'visible', timeout: 3000 });
+		await page.waitForTimeout(300);
+		if ((await page.evaluate(railBox))?.onTop) fail(where, 'the rail is above the confirm sheet');
+		await page.keyboard.press('Escape');
+		await dlg.waitFor({ state: 'detached', timeout: 3000 });
+		// And a tap goes where it says.
+		await gotoRendered(page, '/');
+		await page.click('[data-status-rail] a[aria-label="Stats"]');
+		await page.waitForURL('**/stats', { timeout: 5000 }).catch(() => {});
+		if (!new URL(page.url()).pathname.endsWith('/stats'))
+			fail(where, `Stats in the rail led to ${page.url()}`);
+		console.log(
+			`   ${c.name.padEnd(15)} rail ${p.left}–${p.right} × ${p.top}–${p.bottom}, Home rows ${rows.length}`
+		);
+	}
+	insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
 	// ── Arrival animation: fixed chrome must not move with the page ──────────
 	// A screen change eases the new page in from the side ($lib/navMotion). The
 	// page wrapper is as tall as the document, so if that motion is ever written
@@ -1407,9 +1595,12 @@ try {
 			const r = el.getBoundingClientRect();
 			return [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n * 10) / 10);
 		};
+		const rail = document.querySelector('[data-status-rail] > *');
 		return {
 			frozen: window.__nav.length,
 			stageLeft: stage.getBoundingClientRect().left,
+			// outside the stage: it must not slide with the page either
+			rail: rail ? box(rail) : null,
 			fixed: [...stage.querySelectorAll('*')]
 				.filter((el) => getComputedStyle(el).position === 'fixed')
 				.map((el) => ({
@@ -1469,6 +1660,8 @@ try {
 					`page is ${travel.toFixed(1)}px from rest mid-flight, want it coming ${wantDir}`
 				);
 			if (draggedTo !== 0) fail(where, `the page scrolled sideways to ${draggedTo} while arriving`);
+			if (JSON.stringify(mid.rail) !== JSON.stringify(end.rail))
+				fail(where, `the rail is at [${mid.rail}] mid-flight but rests at [${end.rail}]`);
 			if (end.fixed.length < wantFixed)
 				fail(
 					where,

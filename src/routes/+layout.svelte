@@ -15,8 +15,10 @@
 	import { theme } from '$lib/theme.svelte';
 	import { storage } from '$lib/storage.svelte';
 	import { runCloudSync, LAST_CLOUD_SYNC_KEY } from '$lib/cloudSync';
+	import { watchStatusRail } from '$lib/statusRail.svelte';
 	import ConfirmSheet from '$lib/components/ConfirmSheet.svelte';
 	import PwaUpdatePrompt from '$lib/components/PwaUpdatePrompt.svelte';
+	import StatusRail from '$lib/components/StatusRail.svelte';
 
 	let { children } = $props();
 
@@ -48,6 +50,9 @@
 		// iPhone Duo: the page column fills every display, unfolded too
 		// (layout.css, html[data-foldable]; why: $lib/hinge).
 		void watchHinge((state) => applyHingeState(document.documentElement, state));
+		// iPhone Duo: the app's sections (All brews, Bags, Stats, Settings) in the
+		// status column when it runs down the right edge ($lib/statusRail).
+		const stopRail = watchStatusRail();
 
 		// Ask the browser to make IndexedDB persistent. On the web it is the only
 		// copy of the data; native has iCloud behind it but eviction still costs
@@ -81,6 +86,7 @@
 
 		return () => {
 			stopTheme();
+			stopRail();
 			if (onVisible) document.removeEventListener('visibilitychange', onVisible);
 			document.removeEventListener('click', onTap);
 		};
@@ -99,3 +105,7 @@
 		{@render children()}
 	</div>
 {/key}
+
+<!-- After the page, so VoiceOver reads the screen before its sections (as with a
+     tab bar), and outside the keyed wrapper, so it stays put while pages slide. -->
+<StatusRail />

@@ -61,6 +61,21 @@
   it for a keyboard only (`:focus-visible` on the control pressed): WebKit
   draws a ring on a control focused from script after a tap. Quick-log mode
   has no list: its bag came with the link.
+- **The app's sections live in the Duo's status column** (the user's call,
+  2026-12-16, after Teams): `StatusRail.svelte` is a glass pill of four 44pt
+  icon links (All brews, Bags, Stats, Settings), centred in the 84pt right inset
+  and 8pt above the bottom inset — the right thumb, and clear of the
+  clock/battery/camera (~150pt down; `verify:duo` holds it ≥ 180). It is the one
+  thing allowed INSIDE an inset. Shown when the right inset is ≥ 60 with none on
+  the left, on native or a hinged device (`$lib/statusRail`) — decided from the
+  insets, not the hinge, because the hinge report lands after first paint and
+  Home would lose its list in front of the user. Home drops its section list
+  while it shows; with the status area on top, or on any other device, there is
+  no rail and Home keeps all four rows. Hidden on the forms (new/edit brew and
+  bag), which keep their own way out. Fixed, outside `[data-nav-stage]`, z-40
+  under every sheet; its insets ride in an inline style (verify:duo rewrites
+  `env()` inside class NAMES too); dark theme marks the section in the lighter
+  copper. The glyphs are `SectionIcon`, shared with Home's rows.
 - Safe areas: left and right are handled SEPARATELY — the Duo's status column
   takes **84pt on the right** (+34pt bottom) on both displays, sometimes 82pt at
   the top instead on the outer one. `body` pads every side by its inset; anything
