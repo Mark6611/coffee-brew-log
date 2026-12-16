@@ -1558,6 +1558,69 @@ try {
 		await page.waitForURL('**/stats', { timeout: 5000 }).catch(() => {});
 		if (!new URL(page.url()).pathname.endsWith('/stats'))
 			fail(where, `Stats in the rail led to ${page.url()}`);
+		// Live, with Home already open — every case above loads the page fresh, so
+		// this is the only place the swap itself runs. On the outer display the
+		// status column sometimes sits on top instead: the rail must go and Home's
+		// rows come back in place, then the reverse. A fold resizes the window
+		// under the same page: the rail stays, re-seated in the wider column. The
+		// body's padding IS the inset ($lib/statusRail.svelte.ts), so an inline
+		// padding stands in for the inset moving.
+		if (c.name === 'duo-outer') {
+			await gotoRendered(page, '/');
+			const frames = () =>
+				page.evaluate(
+					() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+				);
+			const pad = (top, right) =>
+				page.evaluate(
+					([t, r]) => {
+						document.body.style.paddingTop = t;
+						document.body.style.paddingRight = r;
+					},
+					[top, right]
+				);
+			await pad('82px', '0px');
+			await frames();
+			const topRail = await page.evaluate(railBox);
+			const topRows = (await page.evaluate(homeRows)).length;
+			if (topRail) fail(`${where} live`, 'the rail stayed up after the column moved to the top');
+			if (topRows !== 4)
+				fail(`${where} live`, `Home shows ${topRows} rows with the column on top, want 4`);
+			await pad('', '');
+			await frames();
+			const back = await page.evaluate(railBox);
+			const backRows = (await page.evaluate(homeRows)).length;
+			if (!back) fail(`${where} live`, 'the rail did not come back with the column on the right');
+			else if (Math.abs(back.pill.top - p.top) > 0.5 || Math.abs(back.pill.left - p.left) > 0.5)
+				fail(
+					`${where} live`,
+					`rail back at ${back.pill.left},${back.pill.top}, want ${p.left},${p.top}`
+				);
+			if (backRows !== 0) fail(`${where} live`, `Home kept ${backRows} rows beside the rail`);
+			const inner = { w: 951, h: 669 };
+			await page.setViewportSize({ width: inner.w, height: inner.h });
+			await frames();
+			const open = await page.evaluate(railBox);
+			const openRows = (await page.evaluate(homeRows)).length;
+			const mid = inner.w - c.inset.right / 2;
+			if (!open) fail(`${where} live`, 'the rail went away when the window unfolded');
+			else {
+				if (Math.abs((open.pill.left + open.pill.right) / 2 - mid) > 0.5)
+					fail(
+						`${where} live`,
+						`unfolded rail centred at ${(open.pill.left + open.pill.right) / 2}, want ${mid}`
+					);
+				if (Math.abs(inner.h - open.pill.bottom - (c.inset.bottom + 8)) > 0.5)
+					fail(`${where} live`, `unfolded rail ${inner.h - open.pill.bottom}px from the bottom`);
+			}
+			if (openRows !== 0) fail(`${where} live`, `Home shows ${openRows} rows after unfolding`);
+			await page.setViewportSize({ width: c.w, height: c.h });
+			await frames();
+			const said = (r) => (r ? `rail at ${r.pill.left}–${r.pill.right}` : 'no rail');
+			console.log(
+				`   ${c.name.padEnd(15)} live: column on top → ${said(topRail)}, ${topRows} rows; back → ${said(back)}, ${backRows} rows; unfolded → ${said(open)}, ${openRows} rows`
+			);
+		}
 		console.log(
 			`   ${c.name.padEnd(15)} rail ${p.left}–${p.right} × ${p.top}–${p.bottom}, Home rows ${rows.length}`
 		);
